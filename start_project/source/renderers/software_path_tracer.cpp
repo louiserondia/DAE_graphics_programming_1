@@ -455,7 +455,7 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 			sample = SampleUniformHemisphere(si.world_normal, hash_state);
 		else if (sampling_strat == SamplingStrategy::kCosine)
 			sample = SampleCosineHemisphere(si.world_normal, hash_state);
-		else if (sampling_strat == SamplingStrategy::kGGX)
+		else if (sampling_strat == SamplingStrategy::kGGX) 
 			sample = SampleSpecularOrDiffuse(si, sp, hash_state);
 
 		float cos_theta{ Vector3::Dot(sample.direction, si.world_normal) };
