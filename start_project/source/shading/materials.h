@@ -30,6 +30,7 @@ namespace gfx
 		Vector3 world_normal{};
 		Vector3 world_position{};
 		Vector3 shadow_origin{};
+		bool	is_indirect{};
 		std::optional<Vector3> color{};
 		std::optional<Vector3> world_tangent{};
 		std::optional<Vector3> world_bitangent{};
@@ -97,26 +98,26 @@ namespace gfx
 	};
 
 	template<typename ParamType>
-	Vector3 SampleNormal(const ParamType& params, const ShadingInput& input,
+	Vector3 SampleNormal(const ParamType& params, const ShadingInput& si,
 		const Factory<Texture>& textures)
 	{
 		if constexpr (has_normal_texture<ParamType>::value)
 		{
-			if (params.normal_texture.has_value() && input.texture_coordinates.has_value()
-				&& input.world_tangent.has_value() && input.world_bitangent.has_value())
+			if (params.normal_texture.has_value() && si.texture_coordinates.has_value()
+				&& si.world_tangent.has_value() && si.world_bitangent.has_value())
 			{
 				Texture* normal_tex{ textures.Get(*params.normal_texture) };
-				Vector3 tangent_normal{ normal_tex->SampleNormal(*input.texture_coordinates) };
+				Vector3 tangent_normal{ normal_tex->SampleNormal(*si.texture_coordinates) };
 				const Matrix tbn = Matrix(
-					*input.world_tangent, 
-					*input.world_bitangent, 
-					input.world_normal, 
+					*si.world_tangent,
+					*si.world_bitangent,
+					si.world_normal,
 					Vector3{});
 
 				return tbn.TransformVector(tangent_normal).Normalized();
 			}
 		}
-		return input.world_normal; // Default fallback.
+		return si.world_normal; // Default fallback.
 	}
 
 	//--- Surface Properties Data ---
@@ -152,10 +153,10 @@ namespace gfx
 		Material& operator=(Material&&) = default;
 
 		//--- Pure Virtual Functions ---
-		[[nodiscard]] virtual SurfaceProperties GetSurfaceProperties(const ShadingInput& input,
+		[[nodiscard]] virtual SurfaceProperties GetSurfaceProperties(const ShadingInput& si,
 			const Factory<Texture>& textures) const = 0;
-		[[nodiscard]] virtual ColorRgba Shade(const ShadingInput& input,
-			const SurfaceProperties& surface) const = 0;
+		[[nodiscard]] virtual ColorRgba Shade(const ShadingInput& si,
+			const SurfaceProperties& sp) const = 0;
 		[[nodiscard]] virtual AlphaMode GetAlphaMode() const = 0;
 	};
 
@@ -179,10 +180,10 @@ namespace gfx
 		}
 
 		//--- Pure Virtual Functions ---
-		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& input,
+		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& si,
 			const Factory<Texture>& textures) const override = 0;
-		[[nodiscard]] ColorRgba Shade(const ShadingInput& input,
-			const SurfaceProperties& surface) const override = 0;
+		[[nodiscard]] ColorRgba Shade(const ShadingInput& si,
+			const SurfaceProperties& sp) const override = 0;
 	};
 
 	//--- Materials ---
@@ -195,12 +196,12 @@ namespace gfx
 		explicit UnlitMaterial(UnlitMaterialParams&& params) : MaterialTemplate(std::move(params)) {}
 
 		//--- Overrides ---
-		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& input,
+		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& si,
 			const Factory<Texture>& textures) const override
 		{
 			//TODO
 			assert(false && "Not Implemented");
-			(void)input; (void)textures;
+			(void)si; (void)textures;
 			return {};
 		}
 
@@ -223,25 +224,23 @@ namespace gfx
 		explicit LambertMaterial(LambertMaterialParams&& params) : MaterialTemplate(std::move(params)) {}
 
 		//--- Overrides ---
-		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& input, const Factory<Texture>& textures) const override
+		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& si, const Factory<Texture>& textures) const override
 		{
-			(void)input;
+			(void)si;
 			(void)textures;
 
 			SurfaceProperties sp{};
 
 			sp.albedo = params_.diffuse_color;
-			sp.shading_normal = input.world_normal;
+			sp.shading_normal = si.world_normal;
 			return sp;
 		}
 
-		[[nodiscard]] ColorRgba Shade(const ShadingInput& input, const SurfaceProperties& surface) const override
+		[[nodiscard]] ColorRgba Shade(const ShadingInput& si, const SurfaceProperties& sp) const override
 		{
+			(void)si;
 
-			(void)input;
-			(void)surface;
-
-			return Lambert(params_.diffuse_reflectance, surface.albedo);
+			return Lambert(params_.diffuse_reflectance, sp.albedo);
 		}
 	};
 
@@ -254,7 +253,7 @@ namespace gfx
 		explicit PbrMaterial(PbrMaterialParams&& params) : MaterialTemplate(std::move(params)) {}
 
 		//--- Overrides ---
-		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& input,
+		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& si,
 			const Factory<Texture>& textures) const override
 		{
 			const float r{ (params_.ior - 1.f) / (params_.ior + 1.f) };
@@ -264,7 +263,7 @@ namespace gfx
 
 				.albedo = params_.albedo_color_factor,
 				.attenuation_color = params_.attenuation_color,
-				.shading_normal = SampleNormal(params_, input, textures),
+				.shading_normal = SampleNormal(params_, si, textures),
 				.roughness = params_.roughness_factor,
 				.metallic = params_.metallic_factor,
 				.reflectance = params_.reflectance_factor,
@@ -279,40 +278,46 @@ namespace gfx
 			if (params_.albedo_color_texture.has_value())
 			{
 				Texture* albedo_tex{ textures.Get(params_.albedo_color_texture.value()) };
-				const ColorRgba sample{ albedo_tex->Sample(input.texture_coordinates.value()) };
+				const ColorRgba sample{ albedo_tex->Sample(si.texture_coordinates.value()) };
 				sp.albedo = albedo_tex->IsSrgb() ? sample.ToLinear() : sample;
 			}
 			if (params_.metallic_roughness_texture.has_value())
 			{
 				Texture* rm_tex{ textures.Get(params_.metallic_roughness_texture.value()) };
-				const ColorRgba sample{ rm_tex->Sample(input.texture_coordinates.value()) };
+				const ColorRgba sample{ rm_tex->Sample(si.texture_coordinates.value()) };
 				sp.roughness = rm_tex->IsSrgb() ? sample.ToLinear().g : sample.g;
 				sp.metallic = rm_tex->IsSrgb() ? sample.ToLinear().b : sample.b;
 			}
 
 			sp.f0 = ColorRgba::Lerp(f0_dielectric, sp.albedo, sp.metallic);
+			sp.roughness = std::max(sp.roughness, 0.05f);
 
 			return sp;
 		}
 
-		[[nodiscard]] ColorRgba Shade(const ShadingInput& input,
+		[[nodiscard]] ColorRgba Shade(const ShadingInput& si,
 			const SurfaceProperties& sp) const override
 		{
-			const Vector3 half_vector{ (input.view_direction + input.light_direction).Normalized() };
+			Vector3 half_vector{ (si.view_direction + si.light_direction) };
+			if (half_vector != Vector3{}) half_vector.Normalize();
+
+			const float n_dot_v{ Vector3::Dot(si.view_direction, si.world_normal) };
+			const float n_dot_l{ Vector3::Dot(si.light_direction, si.world_normal) };
+			if (n_dot_v <= 0.f || n_dot_l <= 0.f) return ColorRgba::Black();
 
 			ColorRgba specular{ CookTorrence(
-				input.world_normal,
-				input.view_direction,
-				input.light_direction,
+				si.world_normal,
+				si.view_direction,
+				si.light_direction,
 				sp.roughness,
-				sp.f0
+				sp.f0,
+				si.is_indirect
 				) };
-			
+
 			//fraction of light that goes into diffuse lobe (schlick give how much bounces of the surface, rest enters the material)
 			// if metal, electrons absorb all of it so kd is 0
-			ColorRgba kd{ ColorRgba::White() - FresnelFunction_Schlick(half_vector, input.view_direction, sp.f0) };
-			if (sp.metallic > 0.f)
-				kd = 0.f;
+			ColorRgba kd{ (ColorRgba::White() - FresnelFunction_Schlick(half_vector, si.view_direction, sp.f0)) * (1.f - sp.metallic) };
+
 			// could compute Fresnel only once
 
 			return Lambert(kd, sp.albedo) + specular;

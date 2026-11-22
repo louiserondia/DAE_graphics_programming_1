@@ -59,7 +59,7 @@ namespace gfx
 	{
 		float alpha_square{ float(pow(roughness, 4)) };
 
-		return alpha_square / 
+		return alpha_square /
 			float(std::numbers::pi * pow(pow(std::max(Vector3::Dot(n, h), 0.f), 2) * (alpha_square - 1) + 1, 2));
 	}
 
@@ -103,7 +103,7 @@ namespace gfx
 		const Vector3& v,
 		const Vector3& l,
 		const float roughness,
-		const ColorRgba &f0,
+		const ColorRgba& f0,
 		[[maybe_unused]] const bool is_indirect = false)
 	{
 		Vector3 h{ (v + l).Normalized() };
@@ -112,7 +112,12 @@ namespace gfx
 		auto F{ FresnelFunction_Schlick(h, v, f0) };
 		auto G{ GeometryFunction_Smith(n, v, l, roughness, is_indirect) };
 
-		float denominator{ (4 * std::max(Vector3::Dot(v, n), 0.f) * std::max(Vector3::Dot(l, n), 0.f)) };
+		const float v_dot_n{ Vector3::Dot(v, n) };
+		const float l_dot_n{ Vector3::Dot(l, n) };
+		
+		if (v_dot_n <= 0.f || l_dot_n <= 0.f) return ColorRgba{};
+
+		float denominator{ (4 * v_dot_n * l_dot_n) };
 
 		ColorRgba res{ (D * F * G) / std::max(denominator, 0.0001f) };
 		return res;

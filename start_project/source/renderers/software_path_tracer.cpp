@@ -442,21 +442,29 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 		ShadingInput si{ ConstructShadingInput(hit) };
 		const SceneObject& scene_object{ scene->objects[hit.object_index] };
 		const Material* material{ scene->materials_factory.Get(scene_object.material_index) };
-		const SurfaceProperties sp{ material->GetSurfaceProperties(si, scene->textures_factory) };
+		SurfaceProperties sp{ material->GetSurfaceProperties(si, scene->textures_factory) };
+
+		sp.roughness = std::max(sp.roughness, 0.001f);
+		si.world_normal = sp.shading_normal;
 
 		accumulated_color += throughput * DirectIllumination(si, sp, material, scene);
 
-		bool use_uniform{ context_->debug_params.sampling_strategy == SamplingStrategy::kUniform };
-		HemisphereSample sample{ use_uniform ?
-			SampleUniformHemisphere(si.world_normal, hash_state)
-			: SampleCosineHemisphere(si.world_normal, hash_state) };
+		SamplingStrategy sampling_strat{ context_->debug_params.sampling_strategy };
+		HemisphereSample sample{};
+		if (sampling_strat == SamplingStrategy::kUniform)
+			sample = SampleUniformHemisphere(si.world_normal, hash_state);
+		else if (sampling_strat == SamplingStrategy::kCosine)
+			sample = SampleCosineHemisphere(si.world_normal, hash_state);
+		else if (sampling_strat == SamplingStrategy::kGGX)
+			sample = SampleSpecularOrDiffuse(si, sp, hash_state);
 
 		float cos_theta{ Vector3::Dot(sample.direction, si.world_normal) };
 		// below surface or pdf impossible
-		if (cos_theta < 0.f || sample.pdf <= 0.f)
+		if (cos_theta < 0.f || sample.pdf <= 0.f || !std::isfinite(sample.pdf))
 			break;
 
 		si.light_direction = sample.direction;
+		si.is_indirect = true;
 		const ColorRgba brdf{ material->Shade(si, sp) };
 
 		BounceSample bounce_sample{};
