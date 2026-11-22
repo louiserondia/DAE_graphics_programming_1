@@ -185,6 +185,7 @@ namespace gfx
 	[[maybe_unused]]
 	static HemisphereSample SampleSpecularOrDiffuse(const ShadingInput& si, const SurfaceProperties& sp, uint32_t& hash_state)
 	{
+
 		const float probability{ SpecularProbability(si, sp) };
 		const float coin{ NextFloat(hash_state) };
 		Vector3 sample_dir{
@@ -200,6 +201,74 @@ namespace gfx
 			.direction = sample_dir,
 			.pdf = PdfSpecularOrDiffuse(si, sp, sample_dir)
 		};
+	}
+
+	[[maybe_unused]]
+	static BounceSample SampleReflectOrRefract(const ShadingInput& si, const SurfaceProperties& sp, MediumState& medium, uint32_t& hash_state)
+	{
+		Vector3 incoming_light_dir{ -si.light_direction };
+		const float coin{ NextFloat(hash_state) };
+		Vector3 normal{ si.world_normal };
+		if (Vector3::Dot(normal, incoming_light_dir) > 0.f)
+			normal = -normal;
+
+		float fresnel{};
+
+		if (SoftwarePathTracer::IsThinWalled(sp))
+		{
+			fresnel = FresnelFunction_Schlick(normal, si.view_direction, sp.f0).r;
+			if (coin < fresnel)
+			{
+				return BounceSample{
+					.direction = Vector3::Reflect(si.view_direction, si.world_normal),
+					.color_weight = ColorRgba::White()
+				};
+			}
+			return BounceSample{
+				.direction = incoming_light_dir,
+				.color_weight = sp.albedo
+			};
+		}
+
+		const float eta{ medium.inside ? sp.ior : 1 / sp.ior };//??
+		const Vector3 refracted{ Vector3::Refract(incoming_light_dir, si.world_normal, eta) };
+
+		//total internal reflection
+		bool is_tir{ refracted.SqrMagnitude() < 0.001f };
+		Vector3 schlick_dir{ si.view_direction };
+
+		if (is_tir)
+			fresnel = 1.f;
+		else if (medium.inside)
+			fresnel = FresnelFunction_Schlick(normal, refracted, sp.f0).r;
+
+
+		if (coin < fresnel) // includes tir with fresnel = 1
+		{
+			if (medium.attenuation_distance == std::numeric_limits<float>::max())
+				medium.attenuation_distance = 0.001f;
+			return BounceSample{
+				.direction = Vector3::Reflect(si.view_direction, si.world_normal),
+				.color_weight = ColorRgba::White()
+			};
+		}
+
+		medium.inside = !medium.inside;
+		medium.attenuation_color = sp.albedo;
+
+		if (!medium.inside)
+		{
+			medium.attenuation_color = ColorRgba::White();
+			medium.attenuation_distance = std::numeric_limits<float>::max();
+		} 
+
+		// stor or clear att color and dist
+
+		return BounceSample{
+			.direction = refracted,
+			.color_weight = sp.albedo
+		};
+
 	}
 
 }

@@ -19,6 +19,13 @@ namespace gfx
 		Vector3 direction{};
 		ColorRgba color_weight{};
 	};
+	
+	struct MediumState
+	{
+		bool inside{};
+		ColorRgba attenuation_color{ ColorRgba::White() };
+		float attenuation_distance{ std::numeric_limits<float>::max() };
+	};
 
 	//--- Software Path Tracer ---
 	class SoftwarePathTracer final : public Renderer
@@ -44,7 +51,7 @@ namespace gfx
 			const std::optional<Matrix>& transform,
 			bool ignore_record,
 			RayHitRecord& hit) const;
-		bool SceneClosestHitTest(const Ray& ray, RayHitRecord& closest_hit, bool ignore_record = false) const;
+		bool SceneClosestHitTest(const Ray& ray, RayHitRecord& closest_hit, bool ignore_record = false, bool inverse_culling = false) const;
 		ShadingInput ConstructShadingInput(const RayHitRecord& hit) const;
 		ColorRgba CalculateRadiance(const Light* light, const Vector3& world_position) const;
 		static ColorRgba EnvironmentRadiance(const Scene* scene, const Vector3& direction);
@@ -66,6 +73,8 @@ namespace gfx
 		float TraceAO(const ShadingInput& si, uint32_t pixel_index) const;
 
 		Vector2 GenerateSubpixelJitter(uint32_t pixel_index, uint32_t& hash_state) const;
+		static bool IsThinWalled(const SurfaceProperties& sp);
+
 
 	private:
 		VisualizationMode last_vis_mode_{ VisualizationMode::kNone };
@@ -78,4 +87,5 @@ namespace gfx
 
 // if function not recognized, verify im in gfx namespace
 
-#endif //SOFTWARE_PATH_TRACER_HEADER
+#endif //SOFTWARE_PATH_TRACER_HEADER 
+ 

@@ -90,7 +90,7 @@ void SoftwarePathTracer::Render()
 			final_color = final_color.Tonemap(tone_map_operator);
 			final_color = final_color.ToSrgb();
 		}
-		else if (SceneClosestHitTest(view_ray, closest_hit_record, false))
+		else if (SceneClosestHitTest(view_ray, closest_hit_record))
 		{
 			shading_input = ConstructShadingInput(closest_hit_record);
 			final_color = ConstructFinalColor(vis_mode, closest_hit_record, shading_input, pixel_index);
@@ -107,7 +107,7 @@ void SoftwarePathTracer::Render()
 	}
 }
 
-bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& closest_hit, bool ignore_record) const
+bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& closest_hit, bool ignore_record, bool inverse_culling) const
 {
 	Scene* scene{ context_->scene_manager->GetActiveScene() };
 	const Factory<Primitive>& factory{ scene->primitives_factory };
@@ -158,6 +158,8 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 
 			Triangle triangle{};
 			triangle.cull_mode = mesh->cull_mode;
+			if (inverse_culling && triangle.cull_mode == CullMode::kBackFaceCulling) triangle.cull_mode = CullMode::kFrontFaceCulling;
+			else if (inverse_culling && triangle.cull_mode == CullMode::kFrontFaceCulling) triangle.cull_mode = CullMode::kBackFaceCulling;
 
 			uint32_t bvh_stack[64];
 			uint32_t stack_top{};
@@ -428,11 +430,12 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 	ColorRgba throughput{ ColorRgba::White() };
 	Ray current_ray{ ray };
 	int bounce{};
+	MediumState medium{};
 
 	for (; bounce < max_bounces; ++bounce)
 	{
 		RayHitRecord hit{};
-		if (!SceneClosestHitTest(current_ray, hit))
+		if (!SceneClosestHitTest(current_ray, hit, false, medium.inside))
 		{
 			// ray left the scene
 			accumulated_color += throughput * EnvironmentRadiance(scene, current_ray.direction);
@@ -447,38 +450,58 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 		sp.roughness = std::max(sp.roughness, 0.001f);
 		si.world_normal = sp.shading_normal;
 
-		accumulated_color += throughput * DirectIllumination(si, sp, material, scene);
-
-		SamplingStrategy sampling_strat{ context_->debug_params.sampling_strategy };
-		HemisphereSample sample{};
-		if (sampling_strat == SamplingStrategy::kUniform)
-			sample = SampleUniformHemisphere(si.world_normal, hash_state);
-		else if (sampling_strat == SamplingStrategy::kCosine)
-			sample = SampleCosineHemisphere(si.world_normal, hash_state);
-		else if (sampling_strat == SamplingStrategy::kGGX) 
-			sample = SampleSpecularOrDiffuse(si, sp, hash_state);
-
-		float cos_theta{ Vector3::Dot(sample.direction, si.world_normal) };
-		// below surface or pdf impossible
-		if (cos_theta < 0.f || sample.pdf <= 0.f || !std::isfinite(sample.pdf))
-			break;
-
-		si.light_direction = sample.direction;
-		si.is_indirect = true;
-		const ColorRgba brdf{ material->Shade(si, sp) };
+		// beer lambert
+		if (medium.inside && medium.attenuation_distance < std::numeric_limits<float>::max())
+		{
+			medium.attenuation_distance += hit.t;
+			const float exponent{ hit.t / medium.attenuation_distance };
+			throughput *= ColorRgba{ pow(medium.attenuation_color.r, exponent), pow(medium.attenuation_color.g, exponent), pow(medium.attenuation_color.b, exponent) };
+		}
 
 		BounceSample bounce_sample{};
-		bounce_sample.direction = sample.direction;
-		bounce_sample.color_weight = brdf * cos_theta / sample.pdf;
+		
+		if (sp.transmission <= 0.f)
+		{
+			// NEE
+			accumulated_color += throughput * DirectIllumination(si, sp, material, scene);
+
+			SamplingStrategy sampling_strat{ context_->debug_params.sampling_strategy };
+			HemisphereSample sample{};
+			if (sampling_strat == SamplingStrategy::kUniform)
+				sample = SampleUniformHemisphere(si.world_normal, hash_state);
+			else if (sampling_strat == SamplingStrategy::kCosine)
+				sample = SampleCosineHemisphere(si.world_normal, hash_state);
+			else if (sampling_strat == SamplingStrategy::kGGX)
+				sample = SampleSpecularOrDiffuse(si, sp, hash_state);
+
+			float cos_theta{ Vector3::Dot(sample.direction, si.world_normal) };
+			// below surface or pdf impossible
+			if (cos_theta < 0.f || sample.pdf <= 0.f || !std::isfinite(sample.pdf))
+				break;
+
+			si.light_direction = sample.direction;
+			si.is_indirect = true;
+			const ColorRgba brdf{ material->Shade(si, sp) };
+
+			bounce_sample.direction = sample.direction;
+			bounce_sample.color_weight = brdf * cos_theta / sample.pdf;
+		}
+		else 
+		{
+			bounce_sample = SampleReflectOrRefract(si, sp, medium, hash_state);
+		}
 
 		throughput *= bounce_sample.color_weight;
 
 		current_ray = Ray{
 			.origin = si.shadow_origin,
-			.direction = sample.direction,
+			.direction = bounce_sample.direction,
 			.min = 0.001f,
 			.max = std::numeric_limits<float>::max()
 		};
+
+		if (sp.transmission > 0.f && Vector3::Dot(si.world_normal, bounce_sample.direction) < 0.f)
+			current_ray.origin = si.world_position - si.world_normal * 0.001f;
 
 		if (context_->debug_params.visualization_mode != VisualizationMode::kNone) break;
 	}
@@ -585,4 +608,9 @@ Vector2 gfx::SoftwarePathTracer::GenerateSubpixelJitter(uint32_t pixel_index, ui
 
 	return Vector2(jx, jy);
 	//return Vector2(jx, HashToFloat(h));
+}
+
+bool gfx::SoftwarePathTracer::IsThinWalled(const SurfaceProperties& sp)
+{
+	return sp.thickness <= 0.f && sp.attenuation_distance >= FLT_MAX;
 }
