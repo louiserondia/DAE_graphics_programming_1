@@ -56,12 +56,12 @@ void SoftwarePathTracer::Render()
 		last_sampling_strategy_ = sampling_strategy;
 		last_tone_map_operator = tone_map_operator;
 	}
-	bool is_debug_view{ vis_mode != VisualizationMode::kNone && vis_mode != VisualizationMode::kDirectOnly };
+	bool is_sampling_view{ vis_mode == VisualizationMode::kNone || vis_mode == VisualizationMode::kBounceCount };
 
-	if (!is_debug_view && context_->debug_params.accumulated_samples >= context_->debug_params.max_samples)
+	if (!is_sampling_view && context_->debug_params.accumulated_samples >= context_->debug_params.max_samples)
 		return;
 
-	if (!is_debug_view)
+	if (is_sampling_view)
 		++context_->debug_params.accumulated_samples;
 
 #pragma omp parallel for schedule(dynamic, 16)
@@ -80,15 +80,17 @@ void SoftwarePathTracer::Render()
 		view_ray.direction.Normalize();
 
 
-		if (!is_debug_view)
+		if (is_sampling_view)
 		{
 			final_color = TracePath(view_ray, scene, hash_state);
 
 			const float inv_frames{ 1.f / context_->debug_params.accumulated_samples };
 			accumulation_buffer_[pixel_index] += final_color;
 			final_color = accumulation_buffer_[pixel_index] * inv_frames;
-			final_color = final_color.Tonemap(tone_map_operator);
-			final_color = final_color.ToSrgb();
+			if (vis_mode != VisualizationMode::kBounceCount) {
+				final_color = final_color.Tonemap(tone_map_operator);
+				final_color = final_color.ToSrgb();
+			}
 		}
 		else if (SceneClosestHitTest(view_ray, closest_hit_record))
 		{
@@ -335,7 +337,6 @@ ColorRgba SoftwarePathTracer::ConstructFinalColor(const VisualizationMode& vismo
 	{
 	case VisualizationMode::kNone:
 	{
-
 		color = DirectIllumination(si, surface_prop, material, scene)/* * TraceAO(si, pixel_index)*/;
 		//color = TraceAO(si, pixel_index);
 		break;
@@ -371,6 +372,10 @@ ColorRgba SoftwarePathTracer::ConstructFinalColor(const VisualizationMode& vismo
 		break;
 	}
 	case VisualizationMode::kBounceCount:
+	{
+		// in tracePath
+		break;
+	}
 	case VisualizationMode::kDirectOnly:
 	{
 		color = DirectIllumination(si, surface_prop, material, scene);
@@ -453,13 +458,12 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 		// beer lambert
 		if (medium.inside && medium.attenuation_distance < std::numeric_limits<float>::max())
 		{
-			medium.attenuation_distance += hit.t;
 			const float exponent{ hit.t / medium.attenuation_distance };
 			throughput *= ColorRgba{ pow(medium.attenuation_color.r, exponent), pow(medium.attenuation_color.g, exponent), pow(medium.attenuation_color.b, exponent) };
 		}
 
 		BounceSample bounce_sample{};
-		
+
 		if (sp.transmission <= 0.f)
 		{
 			// NEE
@@ -486,24 +490,41 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 			bounce_sample.direction = sample.direction;
 			bounce_sample.color_weight = brdf * cos_theta / sample.pdf;
 		}
-		else 
+		else
 		{
 			bounce_sample = SampleReflectOrRefract(si, sp, medium, hash_state);
 		}
 
 		throughput *= bounce_sample.color_weight;
 
+		if (bounce >= 3)
+		{
+			const float survival_prob{ std::clamp(throughput.Luminance(), 0.05f, 0.95f) };
+
+			if (NextFloat(hash_state) > survival_prob) break;
+			throughput *= 1.f / survival_prob;
+		}
+
 		current_ray = Ray{
 			.origin = si.shadow_origin,
 			.direction = bounce_sample.direction,
-			.min = 0.001f,
+			.min = 0.0001f,
 			.max = std::numeric_limits<float>::max()
 		};
 
 		if (sp.transmission > 0.f && Vector3::Dot(si.world_normal, bounce_sample.direction) < 0.f)
 			current_ray.origin = si.world_position - si.world_normal * 0.001f;
 
-		if (context_->debug_params.visualization_mode != VisualizationMode::kNone) break;
+		if (context_->debug_params.visualization_mode != VisualizationMode::kNone && context_->debug_params.visualization_mode != VisualizationMode::kBounceCount) break;
+	}
+	if (context_->debug_params.visualization_mode == VisualizationMode::kBounceCount)
+	{
+		constexpr float kHeatmapScale{ 5.f };
+		const float t{ std::clamp(float(bounce) / kHeatmapScale, 0.f, 1.f) };
+		const float r{ std::clamp(2.f * t - 1.f, 0.f, 1.f) };
+		const float g{ t < 0.5f ? 2.f * t : 2 * (1.f - t) };
+		const float b{ std::clamp(1.f - 2 * t, 0.f, 1.f) };
+		return ColorRgba{ r, g, b, 1.f };
 	}
 	return accumulated_color;
 }
@@ -542,7 +563,6 @@ ColorRgba gfx::SoftwarePathTracer::EnvironmentRadiance(const Scene* scene, const
 		dir = Vector3{ dir.x * cos(rot_rad) - dir.z * sin(rot_rad) , dir.y, dir.x * sin(rot_rad) + dir.z * cos(rot_rad) };
 	}
 
-	//return ColorRgba::White();
 	return env.texture.SampleDirection(dir) * env.intensity;
 }
 
@@ -600,14 +620,9 @@ Vector2 gfx::SoftwarePathTracer::GenerateSubpixelJitter(uint32_t pixel_index, ui
 	(void)pixel_index;
 	float jx{ NextFloat(hash_state) };
 	float jy{ NextFloat(hash_state) };
-	//const uint32_t frame{ context_->debug_params.accumulated_samples };
-	//const uint32_t frame_hash{ LowBias(frame) };
-	//uint32_t h{ pixel_index ^ frame_hash };
-	//float jx{ HashToFloat(h) };
-	//h = LowBias(h);
+
 
 	return Vector2(jx, jy);
-	//return Vector2(jx, HashToFloat(h));
 }
 
 bool gfx::SoftwarePathTracer::IsThinWalled(const SurfaceProperties& sp)

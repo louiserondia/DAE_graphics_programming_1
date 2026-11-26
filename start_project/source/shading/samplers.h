@@ -206,71 +206,64 @@ namespace gfx
 	[[maybe_unused]]
 	static BounceSample SampleReflectOrRefract(const ShadingInput& si, const SurfaceProperties& sp, MediumState& medium, uint32_t& hash_state)
 	{
-		Vector3 incoming_light_dir{ -si.light_direction };
 		const float coin{ NextFloat(hash_state) };
+		Vector3 incoming_view_dir{ -si.view_direction };
 		Vector3 normal{ si.world_normal };
-		if (Vector3::Dot(normal, incoming_light_dir) > 0.f)
+		if (Vector3::Dot(incoming_view_dir, normal) > 0.f)
 			normal = -normal;
-
-		float fresnel{};
 
 		if (SoftwarePathTracer::IsThinWalled(sp))
 		{
-			fresnel = FresnelFunction_Schlick(normal, si.view_direction, sp.f0).r;
-			if (coin < fresnel)
+			if (coin < FresnelFunction_Schlick(normal, si.view_direction, sp.f0).r)
 			{
 				return BounceSample{
-					.direction = Vector3::Reflect(si.view_direction, si.world_normal),
+					.direction = Vector3::Reflect(incoming_view_dir, si.world_normal),
 					.color_weight = ColorRgba::White()
 				};
 			}
 			return BounceSample{
-				.direction = incoming_light_dir,
+				.direction = incoming_view_dir,
 				.color_weight = sp.albedo
 			};
 		}
 
-		const float eta{ medium.inside ? sp.ior : 1 / sp.ior };//??
-		const Vector3 refracted{ Vector3::Refract(incoming_light_dir, si.world_normal, eta) };
+		const float eta{ medium.inside ? sp.ior : 1 / sp.ior }; // ??
+		const Vector3 refracted{ Vector3::Refract(incoming_view_dir, normal, eta) };
 
-		//total internal reflection
+		// total internal reflection
 		bool is_tir{ refracted.SqrMagnitude() < 0.001f };
 		Vector3 schlick_dir{ si.view_direction };
 
-		if (is_tir)
-			fresnel = 1.f;
-		else if (medium.inside)
-			fresnel = FresnelFunction_Schlick(normal, refracted, sp.f0).r;
+		float fresnel{ is_tir ? 1.f : FresnelFunction_Schlick(normal, medium.inside ? -refracted : si.view_direction, sp.f0).r };
 
-
+		// reflects on the material
 		if (coin < fresnel) // includes tir with fresnel = 1
 		{
-			if (medium.attenuation_distance == std::numeric_limits<float>::max())
-				medium.attenuation_distance = 0.001f;
 			return BounceSample{
-				.direction = Vector3::Reflect(si.view_direction, si.world_normal),
+				.direction = Vector3::Reflect(incoming_view_dir, normal),
 				.color_weight = ColorRgba::White()
 			};
 		}
 
+		// traverses material going in or out
 		medium.inside = !medium.inside;
-		medium.attenuation_color = sp.albedo;
 
 		if (!medium.inside)
 		{
 			medium.attenuation_color = ColorRgba::White();
 			medium.attenuation_distance = std::numeric_limits<float>::max();
-		} 
-
-		// stor or clear att color and dist
+		}
+		else
+		{
+			medium.attenuation_color = sp.attenuation_color;
+			medium.attenuation_distance = sp.attenuation_distance;
+		}
 
 		return BounceSample{
 			.direction = refracted,
 			.color_weight = sp.albedo
 		};
-
 	}
-
 }
 
 #endif
