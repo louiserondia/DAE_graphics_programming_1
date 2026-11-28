@@ -45,7 +45,7 @@ namespace gfx
 	[[maybe_unused]]
 	static ColorRgba FresnelFunction_Schlick(const Vector3& h, const Vector3& v, const ColorRgba& f0)
 	{
-		return f0 + (ColorRgba::White() - f0) * float(pow(1 - Vector3::Dot(h, v), 5));
+		return f0 + (ColorRgba::White() - f0) * powf(1 - Vector3::Dot(h, v), 5);
 	}
 
 	/**
@@ -57,10 +57,10 @@ namespace gfx
 	[[maybe_unused]]
 	static float NormalDistribution_GGX(const Vector3& n, const Vector3& h, const float roughness)
 	{
-		float alpha_square{ float(pow(roughness, 4)) };
+		float alpha_square{ powf(roughness, 4) };
 
 		return alpha_square /
-			float(std::numbers::pi * pow(pow(std::max(Vector3::Dot(n, h), 0.f), 2) * (alpha_square - 1) + 1, 2));
+			(std::numbers::pi_v<float> * powf(powf(std::max(Vector3::Dot(n, h), 0.f), 2) * (alpha_square - 1) + 1, 2));
 	}
 
 	/**
@@ -106,19 +106,20 @@ namespace gfx
 		const ColorRgba& f0,
 		[[maybe_unused]] const bool is_indirect = false)
 	{
-		Vector3 h{ (v + l).Normalized() };
-
-		auto D{ NormalDistribution_GGX(n, h, roughness) };
-		auto F{ FresnelFunction_Schlick(h, v, f0) };
-		auto G{ GeometryFunction_Smith(n, v, l, roughness, is_indirect) };
-
 		const float v_dot_n{ Vector3::Dot(v, n) };
 		const float l_dot_n{ Vector3::Dot(l, n) };
-		
+	
 		if (v_dot_n <= 0.f || l_dot_n <= 0.f) return ColorRgba{};
+		
+		Vector3 h{ (v + l).Normalized() };
+
+		const float D{ NormalDistribution_GGX(n, h, roughness) };
+		const ColorRgba F{ FresnelFunction_Schlick(h, v, f0) };
+		const float G{ GeometryFunction_Smith(n, v, l, roughness, is_indirect) };
 
 		float denominator{ (4 * v_dot_n * l_dot_n) };
 
+		//maybe can delete the max here
 		ColorRgba res{ (D * F * G) / std::max(denominator, 0.0001f) };
 		return res;
 	}

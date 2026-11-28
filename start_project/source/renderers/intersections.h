@@ -17,7 +17,7 @@ namespace gfx
 {
 	//--- Intersection Tests ---
 	[[maybe_unused]]
-	static bool HitTestSphere(const Sphere& sphere, const Ray& ray,	RayHitRecord& hit_record, const bool ignore_hit_record = false)
+	static bool HitTestSphere(const Sphere& sphere, const Ray& ray, RayHitRecord& hit_record, const bool ignore_hit_record = false)
 	{
 		const Vector3 sphere_to_ray{ ray.origin - sphere.origin };
 
@@ -111,7 +111,7 @@ namespace gfx
 		//test v
 		const Vector3 q{ Vector3::Cross(dist, edge1) };
 		const float v{ Vector3::Dot(ray.direction, q) * inv_det };
-		if (v < 0 || (u + v) > 1) return false; 
+		if (v < 0 || (u + v) > 1) return false;
 
 		//test t (bounded to the ray's valid interval)
 		const float t{ Vector3::Dot(edge2, q) * inv_det };
@@ -127,68 +127,29 @@ namespace gfx
 	}
 
 	[[maybe_unused]]
-	static Vector2 GetT(uint8_t index, const AABB& aabb, const Ray& ray) {
-		float tmin{}, tmax{};
-
-		tmin = (aabb.min[index] - ray.origin[index]) / ray.direction[index];
-		tmax = (aabb.max[index] - ray.origin[index]) / ray.direction[index];
-		if (tmin > tmax) std::swap(tmin, tmax);
-
-		return Vector2{ tmin, tmax };
-	}
-
-	//less performant :( question
-		//[[maybe_unused]]
-		//static bool HitTestAABB(const AABB& aabb, const Ray& ray)
-		//{
-		//	// t.x is tmin and t.y is tmax
-		//	Vector2 tx{ GetT(0, aabb, ray) };
-		//	Vector2 ty{ GetT(1, aabb, ray) };
-
-		//	if ((tx.x > ty.y) || (ty.x > tx.y)) return false;
-
-		//	if (ty.x > tx.x) tx.x = ty.x;
-		//	if (ty.y > tx.y) tx.y = ty.y;
-
-		//	Vector2 tz{ GetT(2, aabb, ray) };
-
-		//	if ((tx.x > tz.y) || (tz.x > tx.y)) return false;
-
-		//	//if (tz.x > tx.x) tx.x = tz.x;
-		//	//if (tz.y > tx.y) tx.y = tz.y; 
-		//	return true;
-		//}
-
-	[[maybe_unused]]
 	static bool HitTestAABB(const AABB& aabb, const Ray& ray)
 	{
-		// tmin/tmax are at first x but change to y later if y is smaller to test with z
-		float tmin{ (aabb.min.x - ray.origin.x) / ray.direction.x };
-		float tmax{ (aabb.max.x - ray.origin.x) / ray.direction.x };
-		if (tmin > tmax) std::swap(tmin, tmax);
+		Vector3 bounds[2]{ aabb.min , aabb.max };
 
-		float tymin{ (aabb.min.y - ray.origin.y) / ray.direction.y };
-		float tymax{ (aabb.max.y - ray.origin.y) / ray.direction.y };
-		if (tymin > tymax) std::swap(tymin, tymax);
+		float tmin{ (bounds[ray.sign[0]].x - ray.origin.x) * ray.inv_dir.x };
+		float tmax{ (bounds[1 - ray.sign[0]].x - ray.origin.x) * ray.inv_dir.x };
+		float tymin{ (bounds[ray.sign[1]].y - ray.origin.y) * ray.inv_dir.y };
+		float tymax{ (bounds[1 - ray.sign[1]].y - ray.origin.y) * ray.inv_dir.y };
 
-		if ((tmin > tymax) || (tymin > tmax))
-			return false;
+		if ((tmin > tymax) || (tymin > tmax)) return false;
 
 		if (tymin > tmin) tmin = tymin;
 		if (tymax < tmax) tmax = tymax;
 
-		float tzmin{ (aabb.min.z - ray.origin.z) / ray.direction.z };
-		float tzmax{ (aabb.max.z - ray.origin.z) / ray.direction.z };
-		if (tzmin > tzmax) std::swap(tzmin, tzmax);
+		float tzmin{ (bounds[ray.sign[2]].z - ray.origin.z) * ray.inv_dir.z };
+		float tzmax{ (bounds[1 - ray.sign[2]].z - ray.origin.z) * ray.inv_dir.z };
 
-		if ((tmin > tzmax) || (tzmin > tmax))
-			return false;
+		return ((tmin <= tzmax) && (tzmin <= tmax));
 
+		//if ((tmin > tzmax) || (tzmin > tmax)) return false;
 		//if (tzmin > tmin) tmin = tzmin;
 		//if (tzmax < tmax) tmax = tzmax;
-
-		return true;
+		//return true;
 	}
-
 }
 #endif //INTERSECTIONS_HEADER

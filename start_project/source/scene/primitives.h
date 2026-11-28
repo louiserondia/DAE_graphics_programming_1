@@ -28,6 +28,8 @@ namespace gfx
 	{
 		Vector3 origin{};
 		Vector3 direction{};
+		Vector3 inv_dir;
+		int sign[3];
 		float min{ 1e-4f };
 		float max{ std::numeric_limits<float>::max() };
 	};

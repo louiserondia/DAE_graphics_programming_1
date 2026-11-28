@@ -20,8 +20,7 @@ using Primitive = std::variant<Sphere, Plane, Triangle, TriangleMesh>;
 // =============================================================================
 SoftwarePathTracer::SoftwarePathTracer(Context* const context)
 	: Renderer(context)
-{
-}
+{}
 
 SoftwarePathTracer::~SoftwarePathTracer() = default;
 
@@ -111,6 +110,7 @@ void SoftwarePathTracer::Render()
 
 bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& closest_hit, bool ignore_record, bool inverse_culling) const
 {
+	if (ignore_record) inverse_culling = true;
 	Scene* scene{ context_->scene_manager->GetActiveScene() };
 	const Factory<Primitive>& factory{ scene->primitives_factory };
 
@@ -167,6 +167,11 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 			uint32_t stack_top{};
 			bvh_stack[stack_top] = 0; // root
 			++stack_top;
+
+			final_ray.inv_dir = Vector3{ 1.f / final_ray.direction.x , 1.f / final_ray.direction.y , 1.f / final_ray.direction.z };
+			final_ray.sign[0] = (final_ray.inv_dir.x < 0);
+			final_ray.sign[1] = (final_ray.inv_dir.y < 0);
+			final_ray.sign[2] = (final_ray.inv_dir.z < 0);
 
 			while (stack_top > 0)
 			{
@@ -434,15 +439,14 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 	ColorRgba accumulated_color{};
 	ColorRgba throughput{ ColorRgba::White() };
 	Ray current_ray{ ray };
-	int bounce{};
 	MediumState medium{};
+	int bounce{};
 
 	for (; bounce < max_bounces; ++bounce)
 	{
 		RayHitRecord hit{};
-		if (!SceneClosestHitTest(current_ray, hit, false, medium.inside))
+		if (!SceneClosestHitTest(current_ray, hit, false, medium.inside)) // ray left the scene
 		{
-			// ray left the scene
 			accumulated_color += throughput * EnvironmentRadiance(scene, current_ray.direction);
 			break;
 		}
@@ -506,16 +510,18 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 		}
 
 		current_ray = Ray{
-			.origin = si.shadow_origin,
+			.origin = Vector3::Dot(bounce_sample.direction, si.world_normal) > 0.f ? // same direction
+				si.shadow_origin : si.world_position - si.world_normal * 0.001f,
 			.direction = bounce_sample.direction,
 			.min = 0.0001f,
 			.max = std::numeric_limits<float>::max()
 		};
 
-		if (sp.transmission > 0.f && Vector3::Dot(si.world_normal, bounce_sample.direction) < 0.f)
-			current_ray.origin = si.world_position - si.world_normal * 0.001f;
+		//if (sp.transmission > 0.f && Vector3::Dot(si.world_normal, bounce_sample.direction) < 0.f)
+		//	current_ray.origin = si.world_position - si.world_normal * 0.001f;
 
-		if (context_->debug_params.visualization_mode != VisualizationMode::kNone && context_->debug_params.visualization_mode != VisualizationMode::kBounceCount) break;
+		if (context_->debug_params.visualization_mode != VisualizationMode::kNone
+			&& context_->debug_params.visualization_mode != VisualizationMode::kBounceCount) break;
 	}
 	if (context_->debug_params.visualization_mode == VisualizationMode::kBounceCount)
 	{

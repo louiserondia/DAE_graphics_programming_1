@@ -298,27 +298,28 @@ namespace gfx
 		[[nodiscard]] ColorRgba Shade(const ShadingInput& si,
 			const SurfaceProperties& sp) const override
 		{
+			const float v_dot_n{ Vector3::Dot(si.view_direction, si.world_normal) };
+			const float l_dot_n{ Vector3::Dot(si.light_direction, si.world_normal) };
+
+			if (v_dot_n <= 0.f || l_dot_n <= 0.f) return ColorRgba{};
+
 			Vector3 half_vector{ (si.view_direction + si.light_direction) };
 			if (half_vector != Vector3{}) half_vector.Normalize();
 
-			const float n_dot_v{ Vector3::Dot(si.view_direction, si.world_normal) };
-			const float n_dot_l{ Vector3::Dot(si.light_direction, si.world_normal) };
-			if (n_dot_v <= 0.f || n_dot_l <= 0.f) return ColorRgba::Black();
+			// Cook Torrence
 
-			ColorRgba specular{ CookTorrence(
-				si.world_normal,
-				si.view_direction,
-				si.light_direction,
-				sp.roughness,
-				sp.f0,
-				si.is_indirect
-				) };
+			const float D{ NormalDistribution_GGX(si.world_normal, half_vector, sp.roughness) };
+			const ColorRgba F{ FresnelFunction_Schlick(half_vector, si.view_direction, sp.f0) };
+			const float G{ GeometryFunction_Smith(si.world_normal, si.view_direction, si.light_direction, sp.roughness, si.is_indirect) };
+
+			float denominator{ (4 * v_dot_n * l_dot_n) };
+
+			//maybe can delete the max here
+			ColorRgba specular{ (D * F * G) / std::max(denominator, 0.0001f) };
 
 			//fraction of light that goes into diffuse lobe (schlick give how much bounces of the surface, rest enters the material)
 			// if metal, electrons absorb all of it so kd is 0
-			ColorRgba kd{ (ColorRgba::White() - FresnelFunction_Schlick(half_vector, si.view_direction, sp.f0)) * (1.f - sp.metallic) };
-
-			// could compute Fresnel only once
+			ColorRgba kd{ (ColorRgba::White() - F) * (1.f - sp.metallic) };
 
 			return Lambert(kd, sp.albedo) + specular;
 		}
