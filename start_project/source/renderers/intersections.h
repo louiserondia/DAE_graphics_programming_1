@@ -88,20 +88,30 @@ namespace gfx
 	}
 
 	[[maybe_unused]]
-	static bool HitTestTriangle(const Triangle& triangle, const Ray& ray, RayHitRecord& hit_record, const bool ignore_hit_record = false)
+	static bool HitTestTriangle(const Triangle& triangle, const Ray& ray, RayHitRecord& hit_record, const bool ignore_hit_record = false, const bool cull_flag = false)
 	{
-
 		const Vector3 edge1{ triangle.v1 - triangle.v0 };
 		const Vector3 edge2{ triangle.v2 - triangle.v0 };
 
 		const Vector3 h{ Vector3::Cross(ray.direction, edge2) };
-
 		const float det{ Vector3::Dot(edge1, h) };
-		const float inv_det{ 1 / det };
 
 		// cull
-		if (triangle.cull_mode == CullMode::kBackFaceCulling && det < std::numeric_limits<float>::min()) return false; // back-face or side
-		if (triangle.cull_mode == CullMode::kFrontFaceCulling && det > std::numeric_limits<float>::min()) return false; // front-face or side
+		switch (triangle.cull_mode) 
+		{
+		case CullMode::kBackFaceCulling:
+			if (det <= 0.f && !cull_flag) return false;
+			else if (det >= 0.f && cull_flag) return false;
+			break;
+		case CullMode::kFrontFaceCulling:
+			if (det >= 0.f && !cull_flag) return false;
+			else if (det <= 0.f && cull_flag) return false;
+			break;
+		default:
+			break;
+		}
+
+		const float inv_det{ 1 / det };
 
 		//test u
 		const Vector3 dist{ ray.origin - triangle.v0 };

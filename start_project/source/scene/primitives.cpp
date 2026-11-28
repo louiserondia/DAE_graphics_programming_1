@@ -90,7 +90,6 @@ static void BVH(
 			++boundary_index;
 			left.bounds.ExpandToInclude(tri_bounds);
 			left_centroids.ExpandToInclude(tri_centroid);
-
 		}
 		else
 		{

@@ -19,7 +19,7 @@ namespace gfx
 		Vector3 direction{};
 		ColorRgba color_weight{};
 	};
-	
+
 	struct MediumState
 	{
 		bool inside{};
@@ -43,38 +43,70 @@ namespace gfx
 		SoftwarePathTracer& operator=(SoftwarePathTracer&&) = delete;
 
 		//--- Public Functions ---
+
 		void Render() override;
 		void RenderPerPixel();
-		bool BVHTraversal(size_t node_index,
-			Ray& ray,
-			const TriangleMesh* mesh,
-			const std::optional<Matrix>& transform,
-			bool ignore_record,
-			RayHitRecord& hit) const;
-		bool SceneClosestHitTest(const Ray& ray, RayHitRecord& closest_hit, bool ignore_record = false, bool inverse_culling = false) const;
+		
+		[[nodiscard]]
+		bool SceneClosestHitTest(
+			const Ray& ray, 
+			RayHitRecord& closest_hit, 
+			bool ignore_record = false, 
+			bool inverse_culling = false) const;
+		
+		[[nodiscard]]
 		ShadingInput ConstructShadingInput(const RayHitRecord& hit) const;
+
+		[[nodiscard]]
 		ColorRgba CalculateRadiance(const Light* light, const Vector3& world_position) const;
+
+		[[nodiscard]]
 		static ColorRgba EnvironmentRadiance(const Scene* scene, const Vector3& direction);
-		ColorRgba ConstructFinalColor(const VisualizationMode& vm, const RayHitRecord& hit, ShadingInput& si, uint32_t pixel_index);
-		ColorRgba DirectIllumination(
-			const ShadingInput& shading_input,
+
+		[[nodiscard]]
+		ColorRgba ConstructFinalColor(const VisualizationMode& vm,
+			const RayHitRecord& hit,
+			ShadingInput& si,
+			uint32_t pixel_index, uint32_t &hash_state);
+
+		[[nodiscard]]
+		ColorRgba DirectIllumination(const ShadingInput& shading_input,
 			const SurfaceProperties& sp,
 			const Material* material,
-			const Scene* scene) const;
+			const Scene* scene, uint32_t &hash_state) const;
 
-		ColorRgba TracePath(const Ray& ray, const Scene* scene, uint32_t& hash_state, int max_bounces = 8) const;
-		Vector4 GetRayDirection(uint32_t pixel_index, int px, int py, float w, float h, uint32_t& hash_state);
+		[[nodiscard]]
+		ColorRgba ShadowTransmittance(
+			const Ray& ray,
+			const Scene* scene,
+			uint32_t& hash_state) const;
 
-		// AO
+		[[nodiscard]]
+		ColorRgba TracePath(
+			const Ray& ray,
+			const Scene* scene,
+			uint32_t& hash_state,
+			int max_bounces = 8) const;
 
-		uint32_t ao_sample_count{ 1 };
-		float ao_radius{ 10.f };
 
+		[[nodiscard]]
 		float TraceAO(const ShadingInput& si, uint32_t pixel_index) const;
 
+		[[nodiscard]]
+		Vector4 GetRayDirection(
+			uint32_t pixel_index,
+			int px, int py,
+			float w, float h,
+			uint32_t& hash_state);
+
+		[[nodiscard]]
 		Vector2 GenerateSubpixelJitter(uint32_t pixel_index, uint32_t& hash_state) const;
+
+		[[nodiscard]]
 		static bool IsThinWalled(const SurfaceProperties& sp);
 
+		[[nodiscard]]
+		static bool isAlphaSkipped(const SurfaceProperties& sp, uint32_t& hash_state);
 
 	private:
 		VisualizationMode last_vis_mode_{ VisualizationMode::kNone };
@@ -82,10 +114,11 @@ namespace gfx
 		ToneMapOperator last_tone_map_operator{ ToneMapOperator::kACESHill };
 		std::vector<ColorRgba> accumulation_buffer_{};
 
+		uint32_t ao_sample_count{ 1 };
+		float ao_radius{ 10.f };
 	};
 }
 
 // if function not recognized, verify im in gfx namespace
 
 #endif //SOFTWARE_PATH_TRACER_HEADER 
- 

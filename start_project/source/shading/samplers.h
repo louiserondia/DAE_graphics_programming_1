@@ -261,7 +261,7 @@ namespace gfx
 
 		return BounceSample{
 			.direction = refracted,
-			.color_weight = sp.albedo
+			.color_weight = ColorRgba::White() // changed to white
 		};
 	}
 }

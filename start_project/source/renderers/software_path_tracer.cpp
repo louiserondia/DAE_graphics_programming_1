@@ -94,7 +94,7 @@ void SoftwarePathTracer::Render()
 		else if (SceneClosestHitTest(view_ray, closest_hit_record))
 		{
 			shading_input = ConstructShadingInput(closest_hit_record);
-			final_color = ConstructFinalColor(vis_mode, closest_hit_record, shading_input, pixel_index);
+			final_color = ConstructFinalColor(vis_mode, closest_hit_record, shading_input, pixel_index, hash_state);
 		}
 
 		final_color.Clamp();
@@ -108,9 +108,10 @@ void SoftwarePathTracer::Render()
 	}
 }
 
+[[nodiscard]]
 bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& closest_hit, bool ignore_record, bool inverse_culling) const
 {
-	if (ignore_record) inverse_culling = true;
+	const bool cull_flag{ ignore_record || inverse_culling };
 	Scene* scene{ context_->scene_manager->GetActiveScene() };
 	const Factory<Primitive>& factory{ scene->primitives_factory };
 
@@ -149,7 +150,7 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 		{
 			Triangle* triangle{ factory.GetAs<Triangle>(object.primitive_index) };
 
-			did_hit = HitTestTriangle(*triangle, final_ray, closest_hit, ignore_record);
+			did_hit = HitTestTriangle(*triangle, final_ray, closest_hit, ignore_record, cull_flag);
 			break;
 		}
 		case PrimitiveType::kTriangleMesh:
@@ -160,8 +161,10 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 
 			Triangle triangle{};
 			triangle.cull_mode = mesh->cull_mode;
-			if (inverse_culling && triangle.cull_mode == CullMode::kBackFaceCulling) triangle.cull_mode = CullMode::kFrontFaceCulling;
-			else if (inverse_culling && triangle.cull_mode == CullMode::kFrontFaceCulling) triangle.cull_mode = CullMode::kBackFaceCulling;
+			//if (inverse_culling && triangle.cull_mode == CullMode::kBackFaceCulling) triangle.cull_mode = CullMode::kFrontFaceCulling;
+			//else if (inverse_culling && triangle.cull_mode == CullMode::kFrontFaceCulling) triangle.cull_mode = CullMode::kBackFaceCulling;
+
+			triangle.cull_mode = CullMode::kNoCulling;
 
 			uint32_t bvh_stack[64];
 			uint32_t stack_top{};
@@ -195,7 +198,7 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 						triangle.v1 = mesh->vertices[index1].position;
 						triangle.v2 = mesh->vertices[index2].position;
 
-						if (!HitTestTriangle(triangle, final_ray, closest_hit, ignore_record)) continue;
+						if (!HitTestTriangle(triangle, final_ray, closest_hit, ignore_record, cull_flag)) continue;
 
 						if (ignore_record) return true;
 
@@ -230,6 +233,7 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 	return any_hit;
 }
 
+[[nodiscard]]
 ShadingInput SoftwarePathTracer::ConstructShadingInput(const RayHitRecord& hit) const
 {
 	ShadingInput si{};
@@ -326,7 +330,11 @@ ShadingInput SoftwarePathTracer::ConstructShadingInput(const RayHitRecord& hit) 
 	return si;
 }
 
-ColorRgba SoftwarePathTracer::ConstructFinalColor(const VisualizationMode& vismod, const RayHitRecord& hit, ShadingInput& si, [[maybe_unused]] uint32_t pixel_index)
+[[nodiscard]]
+ColorRgba SoftwarePathTracer::ConstructFinalColor(const VisualizationMode& vismod,
+	const RayHitRecord& hit,
+	ShadingInput& si,
+	[[maybe_unused]] uint32_t pixel_index, uint32_t& hash_state)
 {
 	Scene* scene{ context_->scene_manager->GetActiveScene() };
 	const SceneObject& scene_object{ scene->objects[hit.object_index] };
@@ -342,7 +350,7 @@ ColorRgba SoftwarePathTracer::ConstructFinalColor(const VisualizationMode& vismo
 	{
 	case VisualizationMode::kNone:
 	{
-		color = DirectIllumination(si, surface_prop, material, scene)/* * TraceAO(si, pixel_index)*/;
+		color = DirectIllumination(si, surface_prop, material, scene, hash_state)/* * TraceAO(si, pixel_index)*/;
 		//color = TraceAO(si, pixel_index);
 		break;
 	}
@@ -383,7 +391,7 @@ ColorRgba SoftwarePathTracer::ConstructFinalColor(const VisualizationMode& vismo
 	}
 	case VisualizationMode::kDirectOnly:
 	{
-		color = DirectIllumination(si, surface_prop, material, scene);
+		color = DirectIllumination(si, surface_prop, material, scene, hash_state);
 		break;
 	}
 	case VisualizationMode::kMax:
@@ -394,11 +402,49 @@ ColorRgba SoftwarePathTracer::ConstructFinalColor(const VisualizationMode& vismo
 	return color;
 }
 
-ColorRgba SoftwarePathTracer::DirectIllumination(
-	const ShadingInput& shading_input,
+[[nodiscard]]
+ColorRgba SoftwarePathTracer::ShadowTransmittance(
+	const Ray& shadow_ray,
+	const Scene *scene,
+	uint32_t& hash_state) const
+{
+	ColorRgba transmittance{ ColorRgba::White() };
+	Ray ray{ shadow_ray };
+	RayHitRecord hit{};
+
+	while (SceneClosestHitTest(ray, hit))
+	{
+		const ShadingInput si{ ConstructShadingInput(hit) };
+		const SceneObject& scene_object{ scene->objects[hit.object_index] };
+		const Material* material{ scene->materials_factory.Get(scene_object.material_index) };
+		const SurfaceProperties sp{ material->GetSurfaceProperties(si, scene->textures_factory) };
+
+		if (!isAlphaSkipped(sp, hash_state)) {
+			if (sp.transmission > 0.f && IsThinWalled(sp))
+			{
+				const float fresnel{ FresnelFunction_Schlick(si.world_normal, -ray.direction, sp.f0).r };
+				transmittance *= (1.f - fresnel) * sp.albedo;
+			}
+			else
+			{
+				return ColorRgba{};
+			}
+
+			if (transmittance.Luminance() < 0.001f) return ColorRgba{};
+		}
+		ray.origin += ray.direction * (hit.t + 0.001f);
+		ray.max -= hit.t + 0.001f;
+		//std::cout << hit.t << std::endl;
+	}
+	return transmittance;
+}
+
+[[nodiscard]]
+ColorRgba SoftwarePathTracer::DirectIllumination(const ShadingInput& shading_input,
 	const SurfaceProperties& sp,
 	const Material* material,
-	const Scene* scene) const
+	const Scene* scene,
+	uint32_t& hash_state) const
 {
 	ColorRgba result{};
 	ShadingInput si{ shading_input };
@@ -419,14 +465,12 @@ ColorRgba SoftwarePathTracer::DirectIllumination(
 			.min = 0.001f,
 			.max = light->type == LightType::kDirectional ? std::numeric_limits<float>::max() : light_distance
 		};
-		RayHitRecord shadow_hit{};
 
-		if (SceneClosestHitTest(shadow_ray, shadow_hit, true)) // light hits another object before reaching our point
-			continue;
+		const ColorRgba transmittance{ ShadowTransmittance(shadow_ray, scene, hash_state) };
+		if (transmittance.Luminance() <= 0.f) continue;
 
 		const ColorRgba brdf{ material->Shade(si, sp) };
-		result += cos_theta * brdf * CalculateRadiance(light, si.world_position);
-		//result = ColorRgba::Red();
+		result += transmittance * cos_theta * brdf * CalculateRadiance(light, si.world_position);
 	}
 	return result;
 }
@@ -434,6 +478,7 @@ ColorRgba SoftwarePathTracer::DirectIllumination(
 
 // Indirect Lighting
 
+[[nodiscard]]
 ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint32_t& hash_state, int max_bounces) const
 {
 	ColorRgba accumulated_color{};
@@ -456,7 +501,15 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 		const Material* material{ scene->materials_factory.Get(scene_object.material_index) };
 		SurfaceProperties sp{ material->GetSurfaceProperties(si, scene->textures_factory) };
 
-		sp.roughness = std::max(sp.roughness, 0.001f);
+		// alpha -> retrace from behind
+		if (isAlphaSkipped(sp, hash_state))
+		{
+			current_ray.origin += current_ray.direction * (hit.t + 0.001f);
+			--bounce;
+			continue;
+		}
+
+		sp.roughness = std::max(sp.roughness, 0.045f);
 		si.world_normal = sp.shading_normal;
 
 		// beer lambert
@@ -466,13 +519,29 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 			throughput *= ColorRgba{ pow(medium.attenuation_color.r, exponent), pow(medium.attenuation_color.g, exponent), pow(medium.attenuation_color.b, exponent) };
 		}
 
+		// NEE
+		if (sp.transmission <= 0.f)
+			accumulated_color += throughput * DirectIllumination(si, sp, material, scene, hash_state);
+
+		if (bounce >= 3) // russian roulette
+		{
+			//const float max_channel{ std::max({ throughput.r, throughput.g, throughput.b }) };
+			//const float survival_prob{ std::clamp(max_channel, 0.05f, 0.95f) };
+			const float survival_prob{ std::clamp(throughput.Luminance(), 0.05f, 0.95f) };
+
+			if (NextFloat(hash_state) > survival_prob) break;
+			throughput *= 1.f / survival_prob;
+		}
+
 		BounceSample bounce_sample{};
 
-		if (sp.transmission <= 0.f)
+		if (sp.transmission > 0.f)
 		{
-			// NEE
-			accumulated_color += throughput * DirectIllumination(si, sp, material, scene);
-
+			// thin wall
+			bounce_sample = SampleReflectOrRefract(si, sp, medium, hash_state);
+		}
+		else
+		{
 			SamplingStrategy sampling_strat{ context_->debug_params.sampling_strategy };
 			HemisphereSample sample{};
 			if (sampling_strat == SamplingStrategy::kUniform)
@@ -494,20 +563,8 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 			bounce_sample.direction = sample.direction;
 			bounce_sample.color_weight = brdf * cos_theta / sample.pdf;
 		}
-		else
-		{
-			bounce_sample = SampleReflectOrRefract(si, sp, medium, hash_state);
-		}
 
 		throughput *= bounce_sample.color_weight;
-
-		if (bounce >= 3)
-		{
-			const float survival_prob{ std::clamp(throughput.Luminance(), 0.05f, 0.95f) };
-
-			if (NextFloat(hash_state) > survival_prob) break;
-			throughput *= 1.f / survival_prob;
-		}
 
 		current_ray = Ray{
 			.origin = Vector3::Dot(bounce_sample.direction, si.world_normal) > 0.f ? // same direction
@@ -535,57 +592,7 @@ ColorRgba SoftwarePathTracer::TracePath(const Ray& ray, const Scene* scene, uint
 	return accumulated_color;
 }
 
-
-ColorRgba SoftwarePathTracer::CalculateRadiance(const Light* light, const Vector3& world_position) const
-{
-	switch (light->type)
-	{
-	case LightType::kPoint:
-	{
-		const float dist_square{ (world_position - light->origin).SqrMagnitude() };
-
-		return light->color * (light->intensity / dist_square);
-	}
-	case LightType::kDirectional:
-		return light->color * light->intensity;
-	default:
-		return ColorRgba{};
-	}
-}
-
-ColorRgba gfx::SoftwarePathTracer::EnvironmentRadiance(const Scene* scene, const Vector3& direction)
-{
-	if (!scene->environment_map.has_value())
-		return scene->background_color;
-
-	const auto& env{ scene->environment_map.value() };
-
-	Vector3 dir{ direction };
-	if (env.flip_horizontal)
-		dir.x = -dir.x;
-	if (env.rotation_degrees != 0.f)
-	{
-		const float rot_rad = env.rotation_degrees * float(std::numbers::pi) / 180.f;
-		dir = Vector3{ dir.x * cos(rot_rad) - dir.z * sin(rot_rad) , dir.y, dir.x * sin(rot_rad) + dir.z * cos(rot_rad) };
-	}
-
-	return env.texture.SampleDirection(dir) * env.intensity;
-}
-
-Vector4 SoftwarePathTracer::GetRayDirection(uint32_t pixel_index, int px, int py, float w, float h, uint32_t& hash_state)
-{
-	Scene* scene{ context_->scene_manager->GetActiveScene() };
-	const float aspect_ratio{ w / h };
-	const float fov{ tanf((scene->camera.GetFovAngle() * float(std::numbers::pi) / 180.f) / 2) };
-
-	const Vector2 jitter{ GenerateSubpixelJitter(pixel_index, hash_state) };
-
-	const float x{ (2.f * ((float(px) + jitter.x) / w) - 1.f) * aspect_ratio * fov };
-	const float y{ (1.f - 2.f * ((float(py) + jitter.y) / h)) * fov };
-
-	return Vector4{ x, y, 1.f, 0.f };
-}
-
+[[nodiscard]]
 float gfx::SoftwarePathTracer::TraceAO(const ShadingInput& si, uint32_t pixel_index) const
 {
 	float sum{};
@@ -621,7 +628,61 @@ float gfx::SoftwarePathTracer::TraceAO(const ShadingInput& si, uint32_t pixel_in
 	return sum /= float(ao_sample_count);
 }
 
-Vector2 gfx::SoftwarePathTracer::GenerateSubpixelJitter(uint32_t pixel_index, uint32_t& hash_state) const
+[[nodiscard]]
+ColorRgba SoftwarePathTracer::CalculateRadiance(const Light* light, const Vector3& world_position) const
+{
+	switch (light->type)
+	{
+	case LightType::kPoint:
+	{
+		const float dist_square{ (world_position - light->origin).SqrMagnitude() };
+
+		return light->color * (light->intensity / dist_square);
+	}
+	case LightType::kDirectional:
+		return light->color * light->intensity;
+	default:
+		return ColorRgba{};
+	}
+}
+
+[[nodiscard]]
+ColorRgba gfx::SoftwarePathTracer::EnvironmentRadiance(const Scene* scene, const Vector3& direction)
+{
+	if (!scene->environment_map.has_value())
+		return scene->background_color;
+
+	const auto& env{ scene->environment_map.value() };
+
+	Vector3 dir{ direction };
+	if (env.flip_horizontal)
+		dir.x = -dir.x;
+	if (env.rotation_degrees != 0.f)
+	{
+		const float rot_rad = env.rotation_degrees * float(std::numbers::pi) / 180.f;
+		dir = Vector3{ dir.x * cos(rot_rad) - dir.z * sin(rot_rad) , dir.y, dir.x * sin(rot_rad) + dir.z * cos(rot_rad) };
+	}
+
+	return env.texture.SampleDirection(dir) * env.intensity;
+}
+
+[[nodiscard]]
+Vector4 SoftwarePathTracer::GetRayDirection(uint32_t pixel_index, int px, int py, float w, float h, uint32_t& hash_state)
+{
+	Scene* scene{ context_->scene_manager->GetActiveScene() };
+	const float aspect_ratio{ w / h };
+	const float fov{ tanf((scene->camera.GetFovAngle() * float(std::numbers::pi) / 180.f) / 2) };
+
+	const Vector2 jitter{ GenerateSubpixelJitter(pixel_index, hash_state) };
+
+	const float x{ (2.f * ((float(px) + jitter.x) / w) - 1.f) * aspect_ratio * fov };
+	const float y{ (1.f - 2.f * ((float(py) + jitter.y) / h)) * fov };
+
+	return Vector4{ x, y, 1.f, 0.f };
+}
+
+[[nodiscard]]
+Vector2 SoftwarePathTracer::GenerateSubpixelJitter(uint32_t pixel_index, uint32_t& hash_state) const
 {
 	(void)pixel_index;
 	float jx{ NextFloat(hash_state) };
@@ -631,7 +692,27 @@ Vector2 gfx::SoftwarePathTracer::GenerateSubpixelJitter(uint32_t pixel_index, ui
 	return Vector2(jx, jy);
 }
 
+[[nodiscard]]
 bool gfx::SoftwarePathTracer::IsThinWalled(const SurfaceProperties& sp)
 {
 	return sp.thickness <= 0.f && sp.attenuation_distance >= FLT_MAX;
+}
+
+// return true is what we dont keep!
+[[nodiscard]]
+bool SoftwarePathTracer::isAlphaSkipped(const SurfaceProperties& sp, uint32_t& hash_state)
+{
+	if (sp.transmission > 0.f) return false;
+
+	switch (sp.alpha_params.mode)
+	{
+	case AlphaMode::kMask:
+		return sp.albedo.a < sp.alpha_params.cutoff;
+	case AlphaMode::kBlend:
+		return sp.albedo.a < NextFloat(hash_state);
+		break;
+	case AlphaMode::kOpaque:
+	default:
+		return false;
+	}
 }
