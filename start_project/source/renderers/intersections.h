@@ -88,7 +88,13 @@ namespace gfx
 	}
 
 	[[maybe_unused]]
-	static bool HitTestTriangle(const Triangle& triangle, const Ray& ray, RayHitRecord& hit_record, const bool ignore_hit_record = false, const bool cull_flag = false)
+	static bool HitTestTriangle(
+		const Triangle& triangle, 
+		const Ray& ray,
+		RayHitRecord& hit_record, 
+		const bool ignore_hit_record = false, 
+		const bool cull_flag = false
+	)
 	{
 		const Vector3 edge1{ triangle.v1 - triangle.v0 };
 		const Vector3 edge2{ triangle.v2 - triangle.v0 };
@@ -96,6 +102,7 @@ namespace gfx
 		const Vector3 h{ Vector3::Cross(ray.direction, edge2) };
 		const float det{ Vector3::Dot(edge1, h) };
 
+		if (std::abs(det) < 1e-12f) return false;
 		// cull
 		switch (triangle.cull_mode) 
 		{
