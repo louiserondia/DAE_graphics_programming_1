@@ -161,10 +161,8 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 
 			Triangle triangle{};
 			triangle.cull_mode = mesh->cull_mode;
-			//if (inverse_culling && triangle.cull_mode == CullMode::kBackFaceCulling) triangle.cull_mode = CullMode::kFrontFaceCulling;
-			//else if (inverse_culling && triangle.cull_mode == CullMode::kFrontFaceCulling) triangle.cull_mode = CullMode::kBackFaceCulling;
-
-			triangle.cull_mode = CullMode::kNoCulling;
+			if (inverse_culling && triangle.cull_mode == CullMode::kBackFaceCulling) triangle.cull_mode = CullMode::kFrontFaceCulling;
+			else if (inverse_culling && triangle.cull_mode == CullMode::kFrontFaceCulling) triangle.cull_mode = CullMode::kBackFaceCulling;
 
 			final_ray.inv_dir = Vector3{ 1.f / final_ray.direction.x , 1.f / final_ray.direction.y , 1.f / final_ray.direction.z };
 			final_ray.sign[0] = (final_ray.inv_dir.x < 0);
@@ -177,7 +175,7 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 
 			while (true)
 			{
-				if (node->IsLeaf())
+				if (node->IsLeafWithoutChildren())
 				{
 					const size_t end{ node->first_tri + node->tri_count };
 					for (size_t index_triangle{ node->first_tri }; index_triangle < end; ++index_triangle)
@@ -340,7 +338,10 @@ ShadingInput SoftwarePathTracer::ConstructShadingInput(const RayHitRecord& hit) 
 		si.shadow_origin = object.instance_transformation->TransformPoint(si.shadow_origin);
 		si.world_normal = object.instance_transformation->TransformNormal(si.world_normal);
 	}
-	si.world_tangent = Vector3::Cross(Vector3{ 0, 1, 0 }, si.world_normal).Normalized();
+	if (std::abs(si.world_normal.y) > 0.999f)
+		si.world_tangent = Vector3::Cross(Vector3{ 1, 0, 0 }, si.world_normal).Normalized();
+	else
+		si.world_tangent = Vector3::Cross(Vector3{ 0, 1, 0 }, si.world_normal).Normalized();
 	si.world_bitangent = Vector3::Cross(si.world_normal, *si.world_tangent).Normalized();
 
 	return si;
@@ -450,7 +451,7 @@ ColorRgba SoftwarePathTracer::ShadowTransmittance(
 		}
 		ray.origin += ray.direction * (hit.t + 0.001f);
 		ray.max -= hit.t + 0.001f;
-		//std::cout << hit.t << std::endl;
+		hit = RayHitRecord{};
 	}
 	return transmittance;
 }

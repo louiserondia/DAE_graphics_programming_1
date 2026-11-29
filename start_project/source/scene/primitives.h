@@ -80,7 +80,8 @@ namespace gfx
 		uint32_t left_child{ 0 };
 		uint32_t first_tri{ 0 };
 		uint32_t tri_count{ 0 };
-		[[nodiscard]] bool IsLeaf() const { return tri_count <= 4; }
+		[[nodiscard]] bool IsLeafBySize() const { return tri_count <= 4; }
+		[[nodiscard]] bool IsLeafWithoutChildren() const { return !left_child; }
 		[[nodiscard]] float Cost() const { return tri_count * bounds.Area(); }
 
 	};

@@ -99,8 +99,16 @@ static float FindBestSplitPlane(
 
 	for (uint8_t axis{}; axis < 3; ++axis)
 	{
-		float bounds_min{ node.bounds.min[axis] };
-		float bounds_max{ node.bounds.max[axis] };
+		//float bounds_min{ node.bounds.min[axis] };
+		//float bounds_max{ node.bounds.max[axis] };
+		float bounds_min = 1e30f, bounds_max = -1e30f;
+
+		for (uint32_t i = 0; i < node.tri_count; i++)
+		{
+			auto& triangle{ triangles[bvh_tri_indices[node.first_tri + i]] }; // pair of v4 and aabb
+			bounds_min = std::min(bounds_min, triangle.first[axis]);
+			bounds_max = std::max(bounds_max, triangle.first[axis]);
+		}
 		if (bounds_min == bounds_max) continue;
 
 		Bin bin[BINS];
@@ -140,6 +148,8 @@ static float FindBestSplitPlane(
 		for (int i{}; i < PLANES; ++i)
 		{
 			float plane_cost{ left_count[i] * left_area[i] + right_count[i] * right_area[i] };
+			if (!left_count[i] || !right_count[i])
+				continue;
 			if (plane_cost < best_cost)
 			{
 				split_axis = axis;
@@ -172,8 +182,6 @@ static float FindBestSplitPlane(
 	*/
 }
 
-
-
 static void BVH(
 	uint32_t node_index,
 
@@ -186,7 +194,7 @@ static void BVH(
 	BVHNode& node{ tree[node_index] };
 
 	// 0. end condition
-	if (node.IsLeaf())
+	if (node.IsLeafBySize())
 		return;
 
 	BVHNode left{};
@@ -224,6 +232,9 @@ static void BVH(
 	right.first_tri = left.first_tri + left.tri_count;
 	right.tri_count = node.tri_count - left.tri_count;
 
+	// prevents overflow due to float precision fake balanced bins (in reality one is empty)
+	if (!left.tri_count || left.tri_count == node.tri_count) return;
+
 	// 4. add nodes to tree
 	uint32_t left_tree_pos{ uint32_t(tree.size()) };
 	node.left_child = left_tree_pos;
@@ -257,17 +268,15 @@ void TriangleMesh::UpdateAABB()
 		bounding_box.value().ExpandToInclude(triangles[i / 3].second);
 	}
 
-	// creer l arbre :  
-	std::vector<BVHNode> tree;
+	// building the tree  
 	BVHNode root{};
 	root.bounds = bounding_box.value();
 	root.first_tri = 0;
 	root.tri_count = uint32_t(count);
 
-	tree.push_back(root);
+	bvh_nodes.push_back(root);
 
-	BVH(0, tree, triangles, bvh_tri_indices, 0);
-	bvh_nodes = std::move(tree);
+	BVH(0, bvh_nodes, triangles, bvh_tri_indices, 0);
 }
 
 //--- AABB ---
@@ -332,13 +341,15 @@ Vector3 AABB::GetCenter() const
 
 Vector3 AABB::GetSize() const
 {
-	return { max.x - min.x, max.y - min.y, max.z - min.z };
+	return max - min;
+	//return { max.x - min.x, max.y - min.y, max.z - min.z };
 }
 
 float AABB::Area() const
 {
 	const Vector3 size{ GetSize() };
-	return size.x * size.y * size.z;
+	return size.x * size.y + size.y * size.z + size.z * size.x;
+	//return size.x * size.y * size.z;
 }
 
 bool AABB::IsValid() const
