@@ -46,15 +46,18 @@ Vector4 Triangle::GetCentroid()
 // we also create the new aabb for the children, 
 // not just divided in 2 but adjsted to the new set of triangles
 
-float EvaluateSah(
+[[maybe_unused]]
+static float EvaluateSah(
 	BVHNode& node,
 	uint8_t axis, float pos,
 	std::vector<std::pair<Vector4, AABB>>& triangles,
 	std::vector<uint32_t>& bvh_tri_indices
 )
 {
-	AABB left_box, right_box;
-	int left_count{}, right_count{};
+	AABB left_box;
+	AABB right_box;
+	int left_count{};
+	int right_count{};
 
 	for (uint32_t i{}; i < node.tri_count; ++i)
 	{
@@ -75,8 +78,105 @@ float EvaluateSah(
 	return cost > 0 ? cost : 1e30f;
 }
 
+constexpr int BINS{ 10 };
+constexpr int PLANES{ BINS - 1 };
+
+struct Bin
+{
+	AABB bounds;
+	int tri_count{};
+};
+
+// Find best split using bins! O(n)
+static float FindBestSplitPlane(
+	BVHNode& node,
+	uint8_t& split_axis, float& split_pos,
+	std::vector<std::pair<Vector4, AABB>>& triangles,
+	std::vector<uint32_t>& bvh_tri_indices
+)
+{
+	float best_cost{ 1e30f };
+
+	for (uint8_t axis{}; axis < 3; ++axis)
+	{
+		float bounds_min{ node.bounds.min[axis] };
+		float bounds_max{ node.bounds.max[axis] };
+		if (bounds_min == bounds_max) continue;
+
+		Bin bin[BINS];
+		const float scale{ BINS / (bounds_max - bounds_min) };
+
+		for (uint32_t i{}; i < node.tri_count; ++i)
+		{
+			auto& triangle{ triangles[bvh_tri_indices[node.first_tri + i]] }; // pair of v4 and aabb
+			int bin_index{ std::min(PLANES, int((triangle.first[axis] - bounds_min) * scale)) };
+			bin[bin_index].tri_count++;
+			bin[bin_index].bounds.ExpandToInclude(triangle.second);
+		}
+
+		float left_area[PLANES], right_area[PLANES];
+		int left_count[PLANES], right_count[PLANES];
+
+		AABB left_box;
+		AABB right_box;
+		int left_sum{};
+		int right_sum{};
+
+		for (int i{}; i < PLANES; ++i)
+		{
+			left_sum += bin[i].tri_count;
+			left_count[i] = left_sum;
+			left_box.ExpandToInclude(bin[i].bounds);
+			left_area[i] = left_box.Area();
+
+			const int ri{ PLANES - i };
+			right_sum += bin[ri].tri_count;
+			right_count[ri - 1] = right_sum;
+			right_box.ExpandToInclude(bin[ri].bounds);
+			right_area[ri - 1] = right_box.Area();
+		}
+
+		const float inv_scale{ (bounds_max - bounds_min) / BINS };
+		for (int i{}; i < PLANES; ++i)
+		{
+			float plane_cost{ left_count[i] * left_area[i] + right_count[i] * right_area[i] };
+			if (plane_cost < best_cost)
+			{
+				split_axis = axis;
+				split_pos = bounds_min + inv_scale * (i + 1);
+				best_cost = plane_cost;
+			}
+		}
+	}
+
+	return best_cost;
+
+	// Find best split without bins! O(n^2)
+	/*
+	for (uint32_t i{}; i < node.tri_count; ++i)
+	{
+		for (uint8_t axis{}; axis < 3; ++axis)
+		{
+			auto& triangle{ triangles[bvh_tri_indices[node.first_tri + i]] }; // pair of v4 and aabb
+			float candidate_pos{ triangle.first[axis] };
+			float cost{ EvaluateSah(node, axis, candidate_pos, triangles, bvh_tri_indices) };
+			if (cost < best_cost)
+			{
+				split_pos = candidate_pos;
+				split_axis = axis;
+				best_cost = cost;
+			}
+		}
+	}
+	return best_cost;
+	*/
+}
+
+
+
 static void BVH(
 	uint32_t node_index,
+
 	std::vector<BVHNode>& tree,
 	std::vector<std::pair<Vector4, AABB>>& triangles,
 	std::vector<uint32_t>& bvh_tri_indices,
@@ -93,29 +193,11 @@ static void BVH(
 	BVHNode right{};
 
 	// 1. find best axis to cut, and where on it
-	uint8_t best_axis{};
-	float best_pos{ 0.f };
-	float best_cost{ 1e30f };
+	uint8_t split_axis{};
+	float split_pos{ 0.f };
+	float best_cost{ FindBestSplitPlane(node, split_axis, split_pos, triangles, bvh_tri_indices) };
 
-	for (uint32_t i{}; i < node.tri_count; ++i)
-	{
-		for (uint8_t axis{}; axis < 3; ++axis)
-		{
-			auto& triangle{ triangles[bvh_tri_indices[node.first_tri + i]] }; // pair of v4 and aabb
-			float candidate_pos{ triangle.first[axis] };
-			float cost{ EvaluateSah(node, axis, candidate_pos, triangles, bvh_tri_indices) };
-			if (cost < best_cost)
-			{
-				best_pos = candidate_pos;
-				best_axis = axis;
-				best_cost = cost;
-			}
-		}
-	}
-
-	const float parent_area{ node.bounds.Area() };
-	const float parent_cost{ parent_area * node.tri_count };
-	if (best_cost >= parent_cost) return;
+	if (best_cost >= node.Cost()) return;
 
 	// 2. sort indices -> centroid on the left or right of the split
 	uint32_t boundary_index{ node.first_tri };
@@ -124,7 +206,7 @@ static void BVH(
 	{
 		const auto& [tri_centroid, tri_bounds] { triangles[bvh_tri_indices[index]] };
 
-		if (tri_centroid[best_axis] < best_pos) // left
+		if (tri_centroid[split_axis] < split_pos) // left
 		{
 			std::swap(bvh_tri_indices[boundary_index], bvh_tri_indices[index]); // pass vector to modify values directly there
 			++boundary_index;
@@ -150,8 +232,6 @@ static void BVH(
 	tree.push_back(right);
 
 	// 5. call for children
-	//std::cout << depth << std::endl;
-	//std::cout << left_tree_pos << std::endl;
 	BVH(left_tree_pos, tree, triangles, bvh_tri_indices, depth + 1);
 	BVH(left_tree_pos + 1, tree, triangles, bvh_tri_indices, depth + 1);
 }
