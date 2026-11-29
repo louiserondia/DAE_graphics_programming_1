@@ -256,84 +256,43 @@ namespace gfx
 		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& si,
 			const Factory<Texture>& textures) const override
 		{
-			SurfaceProperties surface = {};
-			surface.metallic = params_.metallic_factor;
-			surface.roughness = params_.roughness_factor;
-			surface.albedo = params_.albedo_color_factor;
-			surface.reflectance = params_.reflectance_factor;
-			surface.transmission = params_.transmission_factor;
-			surface.ior = params_.ior;
+			const float r{ (params_.ior - 1.f) / (params_.ior + 1.f) };
+			const float f0_dielectric{ r * r };
 
-			if (si.texture_coordinates.has_value())
+			SurfaceProperties sp{
+
+				.albedo = params_.albedo_color_factor,
+				.attenuation_color = params_.attenuation_color,
+				.shading_normal = SampleNormal(params_, si, textures),
+				.roughness = params_.roughness_factor,
+				.metallic = params_.metallic_factor,
+				.reflectance = params_.reflectance_factor,
+				.transmission = params_.transmission_factor,
+				.ior = params_.ior,
+				.attenuation_distance = params_.attenuation_distance,
+				.thickness = params_.thickness_factor,
+				.alpha_params = params_.alpha_params
+			};
+
+			//if constexpr (has_normal_texture<ParamType>::value) // change for albedo?!
+			if (params_.albedo_color_texture.has_value())
 			{
-				if (params_.metallic_roughness_texture.has_value())
-				{
-					const Texture* tex = textures.Get(params_.metallic_roughness_texture.value());
-					const ColorRgba mr = tex->Sample(si.texture_coordinates.value());
-					surface.roughness *= mr.g;
-					surface.metallic *= mr.b;
-				}
-				if (params_.albedo_color_texture.has_value())
-				{
-					const Texture* tex = textures.Get(params_.albedo_color_texture.value());
-					const ColorRgba sample = tex->Sample(si.texture_coordinates.value());
-					surface.albedo *= (tex->IsSrgb() ? sample.ToLinear() : sample);
-				}
-				if (params_.occlusion_texture.has_value())
-				{
-					const Texture* tex = textures.Get(params_.occlusion_texture.value());
-					surface.occlusion = tex->Sample(si.texture_coordinates.value()).r;
-				}
+				Texture* albedo_tex{ textures.Get(params_.albedo_color_texture.value()) };
+				const ColorRgba sample{ albedo_tex->Sample(si.texture_coordinates.value()) };
+				sp.albedo = albedo_tex->IsSrgb() ? sample.ToLinear() : sample;
+			}
+			if (params_.metallic_roughness_texture.has_value())
+			{
+				Texture* rm_tex{ textures.Get(params_.metallic_roughness_texture.value()) };
+				const ColorRgba sample{ rm_tex->Sample(si.texture_coordinates.value()) };
+				sp.roughness = rm_tex->IsSrgb() ? sample.ToLinear().g : sample.g;
+				sp.metallic = rm_tex->IsSrgb() ? sample.ToLinear().b : sample.b;
 			}
 
-			// Base reflectivity: f0 from IOR (physically correct Fresnel at normal incidence)
-			// Default to dielectric (non-metal) value of 0.04 if IOR is not specified. With default
-			// IOR of 1.5 the result is also 0.04 -> f0 = ((1.5 - 1) / (1.5 + 1))^2 = 0.04.
-			const float f0_dielectric = ((surface.ior - 1.f) / (surface.ior + 1.f))
-				* ((surface.ior - 1.f) / (surface.ior + 1.f));
-			surface.f0 = ColorRgba(f0_dielectric, f0_dielectric, f0_dielectric);
-			surface.f0 = ColorRgba::Lerp(surface.f0, surface.albedo, surface.metallic);
-			surface.shading_normal = SampleNormal(params_, si, textures);
-			surface.alpha_params = params_.alpha_params;
-			return surface;
-			//==================//
-			//const float r{ (params_.ior - 1.f) / (params_.ior + 1.f) };
-			//const float f0_dielectric{ r * r };
+			sp.f0 = ColorRgba::Lerp(f0_dielectric, sp.albedo, sp.metallic);
+			sp.roughness = std::max(sp.roughness, 0.05f);
 
-			//SurfaceProperties sp{
-
-			//	.albedo = params_.albedo_color_factor,
-			//	.attenuation_color = params_.attenuation_color,
-			//	.shading_normal = SampleNormal(params_, si, textures),
-			//	.roughness = params_.roughness_factor,
-			//	.metallic = params_.metallic_factor,
-			//	.reflectance = params_.reflectance_factor,
-			//	.transmission = params_.transmission_factor,
-			//	.ior = params_.ior,
-			//	.attenuation_distance = params_.attenuation_distance,
-			//	.thickness = params_.thickness_factor,
-			//	.alpha_params = params_.alpha_params
-			//};
-
-			////if constexpr (has_normal_texture<ParamType>::value) // change for albedo?!
-			//if (params_.albedo_color_texture.has_value())
-			//{
-			//	Texture* albedo_tex{ textures.Get(params_.albedo_color_texture.value()) };
-			//	const ColorRgba sample{ albedo_tex->Sample(si.texture_coordinates.value()) };
-			//	sp.albedo = albedo_tex->IsSrgb() ? sample.ToLinear() : sample;
-			//}
-			//if (params_.metallic_roughness_texture.has_value())
-			//{
-			//	Texture* rm_tex{ textures.Get(params_.metallic_roughness_texture.value()) };
-			//	const ColorRgba sample{ rm_tex->Sample(si.texture_coordinates.value()) };
-			//	sp.roughness = rm_tex->IsSrgb() ? sample.ToLinear().g : sample.g;
-			//	sp.metallic = rm_tex->IsSrgb() ? sample.ToLinear().b : sample.b;
-			//}
-
-			//sp.f0 = ColorRgba::Lerp(f0_dielectric, sp.albedo, sp.metallic);
-			//sp.roughness = std::max(sp.roughness, 0.05f);
-
-			//return sp;
+			return sp;
 		}
 
 		[[nodiscard]] ColorRgba Shade(const ShadingInput& si,

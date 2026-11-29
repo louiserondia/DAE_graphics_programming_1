@@ -161,8 +161,6 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 
 			Triangle triangle{};
 			triangle.cull_mode = mesh->cull_mode;
-			if (inverse_culling && triangle.cull_mode == CullMode::kBackFaceCulling) triangle.cull_mode = CullMode::kFrontFaceCulling;
-			else if (inverse_culling && triangle.cull_mode == CullMode::kFrontFaceCulling) triangle.cull_mode = CullMode::kBackFaceCulling;
 
 			final_ray.inv_dir = Vector3{ 1.f / final_ray.direction.x , 1.f / final_ray.direction.y , 1.f / final_ray.direction.z };
 			final_ray.sign[0] = (final_ray.inv_dir.x < 0);

@@ -78,7 +78,7 @@ static float EvaluateSah(
 	return cost > 0 ? cost : 1e30f;
 }
 
-constexpr int BINS{ 10 };
+constexpr int BINS{ 100 };
 constexpr int PLANES{ BINS - 1 };
 
 struct Bin
@@ -99,8 +99,6 @@ static float FindBestSplitPlane(
 
 	for (uint8_t axis{}; axis < 3; ++axis)
 	{
-		//float bounds_min{ node.bounds.min[axis] };
-		//float bounds_max{ node.bounds.max[axis] };
 		float bounds_min = 1e30f, bounds_max = -1e30f;
 
 		for (uint32_t i = 0; i < node.tri_count; i++)

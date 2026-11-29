@@ -102,7 +102,7 @@ namespace gfx
 		const Vector3 h{ Vector3::Cross(ray.direction, edge2) };
 		const float det{ Vector3::Dot(edge1, h) };
 
-		if (std::abs(det) < 1e-12f) return false;
+		//if (std::abs(det) < 1e-12f) return false;
 		// cull
 		switch (triangle.cull_mode) 
 		{
