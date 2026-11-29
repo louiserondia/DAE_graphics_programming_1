@@ -1,6 +1,6 @@
 //==============================================================
 //  Graphics Programming 1 (2026-2027)
-//  Authors : Matthieu Delaere
+//  Authors : Matthieu Delaere and Louise Rondia
 //  Copyright (c) 2026 Matthieu Delaere. All rights reserved.
 //==============================================================
 #ifndef BRDFS_HEADER

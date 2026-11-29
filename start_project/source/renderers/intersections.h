@@ -1,6 +1,6 @@
 //==============================================================
 //  Graphics Programming 1 (2026-2027)
-//  Authors : Matthieu Delaere
+//  Authors : Matthieu Delaere and Louise Rondia
 //  Copyright (c) 2026 Matthieu Delaere. All rights reserved.
 //==============================================================
 #ifndef INTERSECTIONS_HEADER
@@ -102,7 +102,7 @@ namespace gfx
 		const Vector3 h{ Vector3::Cross(ray.direction, edge2) };
 		const float det{ Vector3::Dot(edge1, h) };
 
-		//if (std::abs(det) < 1e-12f) return false;
+		if (std::abs(det) < 1e-12f) return false;
 		// cull
 		switch (triangle.cull_mode) 
 		{

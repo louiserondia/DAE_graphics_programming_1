@@ -1,6 +1,6 @@
 //==============================================================
 //  Graphics Programming 1 (2026-2027)
-//  Authors : Matthieu Delaere
+//  Authors : Matthieu Delaere and Louise Rondia
 //  Copyright (c) 2026 Matthieu Delaere. All rights reserved.
 //==============================================================
 #include <primitives.h>
@@ -78,7 +78,7 @@ static float EvaluateSah(
 	return cost > 0 ? cost : 1e30f;
 }
 
-constexpr int BINS{ 100 };
+constexpr int BINS{ 8 };
 constexpr int PLANES{ BINS - 1 };
 
 struct Bin
