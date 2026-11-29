@@ -137,7 +137,7 @@ namespace gfx
 	}
 
 	[[maybe_unused]]
-	static bool HitTestAABB(const AABB& aabb, const Ray& ray)
+	static float HitTestAABB(const AABB& aabb, const Ray& ray)
 	{
 		Vector3 bounds[2]{ aabb.min , aabb.max };
 
@@ -154,7 +154,7 @@ namespace gfx
 		float tzmin{ (bounds[ray.sign[2]].z - ray.origin.z) * ray.inv_dir.z };
 		float tzmax{ (bounds[1 - ray.sign[2]].z - ray.origin.z) * ray.inv_dir.z };
 
-		return ((tmin <= tzmax) && (tzmin <= tmax));
+		return ((tmin <= tzmax) && (tzmin <= tmax)) ? tmin : 1e30f;
 
 		//if ((tmin > tzmax) || (tzmin > tmax)) return false;
 		//if (tzmin > tmin) tmin = tzmin;

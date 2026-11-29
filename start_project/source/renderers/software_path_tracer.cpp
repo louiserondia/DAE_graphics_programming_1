@@ -166,28 +166,21 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 
 			triangle.cull_mode = CullMode::kNoCulling;
 
-			uint32_t bvh_stack[64];
-			uint32_t stack_top{};
-			bvh_stack[stack_top] = 0; // root
-			++stack_top;
-
 			final_ray.inv_dir = Vector3{ 1.f / final_ray.direction.x , 1.f / final_ray.direction.y , 1.f / final_ray.direction.z };
 			final_ray.sign[0] = (final_ray.inv_dir.x < 0);
 			final_ray.sign[1] = (final_ray.inv_dir.y < 0);
 			final_ray.sign[2] = (final_ray.inv_dir.z < 0);
 
-			while (stack_top > 0)
+			BVHNode* stack[64];
+			uint32_t stack_ptr{};
+			BVHNode* node{ &mesh->bvh_nodes[0] };
+
+			while (true)
 			{
-				--stack_top;
-				uint32_t node_index{ bvh_stack[stack_top] };
-				const BVHNode& node{ mesh->bvh_nodes[node_index] };
-
-				if (!HitTestAABB(node.bounds, final_ray)) continue;
-
-				if (node.IsLeaf())
+				if (node->IsLeaf())
 				{
-					const size_t end{ node.first_tri + node.tri_count };
-					for (size_t index_triangle{ node.first_tri }; index_triangle < end; ++index_triangle)
+					const size_t end{ node->first_tri + node->tri_count };
+					for (size_t index_triangle{ node->first_tri }; index_triangle < end; ++index_triangle)
 					{
 						uint32_t mesh_index{ mesh->bvh_tri_indices[index_triangle] * 3 };
 						uint32_t index0{ mesh->indices[mesh_index] };
@@ -206,11 +199,34 @@ bool SoftwarePathTracer::SceneClosestHitTest(const Ray& ray, RayHitRecord& close
 						closest_hit.vertex_indices = { index0, index1, index2 };
 						final_ray.max = closest_hit.t;
 					}
+					if (stack_ptr == 0)
+						break;
+					else
+						node = stack[--stack_ptr];
+					continue;
+				}
+
+				BVHNode* child1 = &mesh->bvh_nodes[node->left_child];
+				BVHNode* child2 = &mesh->bvh_nodes[node->left_child + 1];
+
+				float dist1{ HitTestAABB(child1->bounds, final_ray) };
+				float dist2{ HitTestAABB(child2->bounds, final_ray) };
+				if (dist1 > dist2)
+				{
+					std::swap(dist1, dist2);
+					std::swap(child1, child2);
+				}
+				if (dist1 == 1e30f)
+				{
+					if (stack_ptr == 0)
+						break;
+					else
+						node = stack[--stack_ptr];
 				}
 				else
 				{
-					bvh_stack[stack_top++] = node.left_child;
-					bvh_stack[stack_top++] = node.left_child + 1;
+					node = child1;
+					if (dist2 != 1e30f) stack[stack_ptr++] = child2;
 				}
 			}
 			break;
@@ -405,7 +421,7 @@ ColorRgba SoftwarePathTracer::ConstructFinalColor(const VisualizationMode& vismo
 [[nodiscard]]
 ColorRgba SoftwarePathTracer::ShadowTransmittance(
 	const Ray& shadow_ray,
-	const Scene *scene,
+	const Scene* scene,
 	uint32_t& hash_state) const
 {
 	ColorRgba transmittance{ ColorRgba::White() };

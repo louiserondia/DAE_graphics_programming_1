@@ -70,6 +70,7 @@ namespace gfx
 		[[nodiscard]] bool Overlaps(const AABB& other) const;
 		[[nodiscard]] Vector3 GetCenter() const;
 		[[nodiscard]] Vector3 GetSize() const;
+		[[nodiscard]] float Area() const;
 		[[nodiscard]] bool IsValid() const;
 	};
 

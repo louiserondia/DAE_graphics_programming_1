@@ -46,12 +46,41 @@ Vector4 Triangle::GetCentroid()
 // we also create the new aabb for the children, 
 // not just divided in 2 but adjsted to the new set of triangles
 
+float EvaluateSah(
+	BVHNode& node,
+	uint8_t axis, float pos,
+	std::vector<std::pair<Vector4, AABB>>& triangles,
+	std::vector<uint32_t>& bvh_tri_indices
+)
+{
+	AABB left_box, right_box;
+	int left_count{}, right_count{};
+
+	for (uint32_t i{}; i < node.tri_count; ++i)
+	{
+		auto& triangle{ triangles[bvh_tri_indices[node.first_tri + i]] };
+		if (triangle.first[axis] < pos)
+		{
+			left_count++;
+			left_box.ExpandToInclude(triangle.second);
+		}
+		else
+		{
+			right_count++;
+			right_box.ExpandToInclude(triangle.second);
+		}
+	}
+	if (!left_count || !right_count) return 1e30f;
+	float cost = left_count * left_box.Area() + right_count * right_box.Area();
+	return cost > 0 ? cost : 1e30f;
+}
+
 static void BVH(
 	uint32_t node_index,
 	std::vector<BVHNode>& tree,
 	std::vector<std::pair<Vector4, AABB>>& triangles,
 	std::vector<uint32_t>& bvh_tri_indices,
-	const AABB& centroid_bounds
+	int depth
 )
 {
 	BVHNode& node{ tree[node_index] };
@@ -60,41 +89,50 @@ static void BVH(
 	if (node.IsLeaf())
 		return;
 
-	// 1. find longest side and cut current bounding box (aabb) in two
-	Vector3 size{ centroid_bounds.GetSize() };
-
 	BVHNode left{};
 	BVHNode right{};
 
-	uint8_t biggest{
-		size.x > size.y && size.x > size.z ? uint8_t(0) :
-		size.y > size.x && size.y > size.z ? uint8_t(1) : uint8_t(2)
-	};
+	// 1. find best axis to cut, and where on it
+	uint8_t best_axis{};
+	float best_pos{ 0.f };
+	float best_cost{ 1e30f };
 
-	const float mid{ centroid_bounds.min[biggest] + size[biggest] / 2 };
-
-	AABB left_centroids{};
-	AABB right_centroids{};
-
-	// sort indices if their centroid is on the left or right of the split
-	uint32_t boundary_index{ node.first_tri };
-	for (uint32_t index{ node.first_tri }; index < node.first_tri + node.tri_count; ++index)
+	for (uint32_t i{}; i < node.tri_count; ++i)
 	{
-		uint32_t tri_index{ bvh_tri_indices[index] };
-
-		AABB tri_bounds{ triangles.at(tri_index).second };
-		Vector4 tri_centroid{ triangles.at(tri_index).first };
-		if (tri_centroid[biggest] < mid) // left
+		for (uint8_t axis{}; axis < 3; ++axis)
 		{
-			std::swap(bvh_tri_indices[boundary_index], bvh_tri_indices[index]);
+			auto& triangle{ triangles[bvh_tri_indices[node.first_tri + i]] }; // pair of v4 and aabb
+			float candidate_pos{ triangle.first[axis] };
+			float cost{ EvaluateSah(node, axis, candidate_pos, triangles, bvh_tri_indices) };
+			if (cost < best_cost)
+			{
+				best_pos = candidate_pos;
+				best_axis = axis;
+				best_cost = cost;
+			}
+		}
+	}
+
+	const float parent_area{ node.bounds.Area() };
+	const float parent_cost{ parent_area * node.tri_count };
+	if (best_cost >= parent_cost) return;
+
+	// 2. sort indices -> centroid on the left or right of the split
+	uint32_t boundary_index{ node.first_tri };
+	const uint32_t end{ node.first_tri + node.tri_count };
+	for (uint32_t index{ node.first_tri }; index < end; ++index)
+	{
+		const auto& [tri_centroid, tri_bounds] { triangles[bvh_tri_indices[index]] };
+
+		if (tri_centroid[best_axis] < best_pos) // left
+		{
+			std::swap(bvh_tri_indices[boundary_index], bvh_tri_indices[index]); // pass vector to modify values directly there
 			++boundary_index;
 			left.bounds.ExpandToInclude(tri_bounds);
-			left_centroids.ExpandToInclude(tri_centroid);
 		}
 		else
 		{
 			right.bounds.ExpandToInclude(tri_bounds);
-			right_centroids.ExpandToInclude(tri_centroid);
 		}
 	}
 
@@ -112,10 +150,11 @@ static void BVH(
 	tree.push_back(right);
 
 	// 5. call for children
-	BVH(left_tree_pos, tree, triangles, bvh_tri_indices, left_centroids);
-	BVH(left_tree_pos + 1, tree, triangles, bvh_tri_indices, right_centroids);
+	//std::cout << depth << std::endl;
+	//std::cout << left_tree_pos << std::endl;
+	BVH(left_tree_pos, tree, triangles, bvh_tri_indices, depth + 1);
+	BVH(left_tree_pos + 1, tree, triangles, bvh_tri_indices, depth + 1);
 }
-
 // careful !! im sending the index of the node and not the node ref because ref can be invalidated during pushback !
 
 void TriangleMesh::UpdateAABB()
@@ -147,7 +186,7 @@ void TriangleMesh::UpdateAABB()
 
 	tree.push_back(root);
 
-	BVH(0, tree, triangles, bvh_tri_indices, root.bounds);
+	BVH(0, tree, triangles, bvh_tri_indices, 0);
 	bvh_nodes = std::move(tree);
 }
 
@@ -214,6 +253,12 @@ Vector3 AABB::GetCenter() const
 Vector3 AABB::GetSize() const
 {
 	return { max.x - min.x, max.y - min.y, max.z - min.z };
+}
+
+float AABB::Area() const
+{
+	const Vector3 size{ GetSize() };
+	return size.x * size.y * size.z;
 }
 
 bool AABB::IsValid() const
