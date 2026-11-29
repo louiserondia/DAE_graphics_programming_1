@@ -146,7 +146,7 @@ namespace gfx
 		float tymin{ (bounds[ray.sign[1]].y - ray.origin.y) * ray.inv_dir.y };
 		float tymax{ (bounds[1 - ray.sign[1]].y - ray.origin.y) * ray.inv_dir.y };
 
-		if ((tmin > tymax) || (tymin > tmax)) return false;
+		if ((tmin > tymax) || (tymin > tmax)) return 1e30f;
 
 		if (tymin > tmin) tmin = tymin;
 		if (tymax < tmax) tmax = tymax;
