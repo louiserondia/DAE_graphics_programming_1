@@ -23,27 +23,115 @@ void SoftwareRasterizer::Render()
 {
 	assert(context_ && "Context not available!");
 
-	// DEMO CODE - TODO: remove!
 	const SurfaceInfo& surface_info = context_->surface_info;
-	for (uint32_t py = 0; py < surface_info.height; ++py)
+
+	std::fill_n(surface_info.pixel_buffer, uint32_t(surface_info.width * surface_info.height),
+		SDL_MapRGB(surface_info.pixel_format_details, nullptr, uint32_t(.19f * 256), uint32_t(.21f * 256), uint32_t(.26f * 256))
+	);
+
+	//return if no active scene
+	Scene* scene{ context_->scene_manager->GetActiveScene() };
+	if (!scene) return;
+
+	const Factory<Primitive>& factory{ scene->primitives_factory };
+
+	for (const SceneObject& object : scene->objects)
 	{
-		for (uint32_t px = 0; px < surface_info.width; ++px)
+		if (factory.Get(object.primitive_index)->type != PrimitiveType::kTriangleMesh) continue;
+
+		std::unique_ptr<TriangleMesh> mesh{ factory.GetAs<TriangleMesh>(object.primitive_index)->CloneAs<TriangleMesh>() };
+		uint32_t index_count{ uint32_t(mesh->indices.size()) };
+		for (uint32_t index{}; index < index_count; index += 3)
 		{
-			// Calculate a gradient value based on pixel screen coordinates.
-			float gradient = px / static_cast<float>(surface_info.width);
-			gradient += py / static_cast<float>(surface_info.height);
-			gradient /= 2.0f;
+			Vertex vertex0{ mesh->vertices[mesh->indices[index]] };
+			Vertex vertex1{ mesh->vertices[mesh->indices[index + 1]] };
+			Vertex vertex2{ mesh->vertices[mesh->indices[index + 2]] };
 
-			// Convert gradient value to color.
-			ColorRgba final_color = { gradient, gradient, gradient };
-			final_color.MaxToOne();
+			NdcToScreen(vertex0.position, surface_info.width, surface_info.height);
+			NdcToScreen(vertex1.position, surface_info.width, surface_info.height);
+			NdcToScreen(vertex2.position, surface_info.width, surface_info.height);
 
-			// Write to surface
-			surface_info.pixel_buffer[px + (py * surface_info.width)] = SDL_MapRGB(
-				surface_info.pixel_format_details, nullptr,
-				static_cast<uint8_t>(final_color.r * 255),
-				static_cast<uint8_t>(final_color.g * 255),
-				static_cast<uint8_t>(final_color.b * 255));
+			RasterizeTriangle(vertex0, vertex1, vertex2, object.primitive_index, scene, mesh->cull_mode);
 		}
+
 	}
 }
+
+void SoftwareRasterizer::NdcToScreen(Vector4& position, uint32_t width, uint32_t height)
+{
+	assert(position.x >= -1.f && position.x <= 1.f);
+	assert(position.y >= -1.f && position.y <= 1.f);
+
+	position.x = (position.x + 1.f) / 2.f * width; // [-1, 1] -> [0, width]
+	position.y = (1 - (position.y + 1.f) / 2.f) * height; // [-1, 1] -> [0, height] but mirrored (origin in top left corner)
+}
+
+void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
+	[[maybe_unused]] uint32_t object_id, [[maybe_unused]] const Scene* scene, CullMode cull_mode)
+{
+	const SurfaceInfo& surface_info = context_->surface_info;
+
+	const uint32_t min_x{ uint32_t(std::clamp(std::min({v0.position.x, v1.position.x, v2.position.x}), 0.f, float(surface_info.width))) };
+	const uint32_t max_x{ uint32_t(std::clamp(std::max({v0.position.x, v1.position.x, v2.position.x}), 0.f, float(surface_info.width))) };
+	const uint32_t min_y{ uint32_t(std::clamp(std::min({v0.position.y, v1.position.y, v2.position.y}), 0.f, float(surface_info.height))) };
+	const uint32_t max_y{ uint32_t(std::clamp(std::max({v0.position.y, v1.position.y, v2.position.y}), 0.f, float(surface_info.height))) };
+	//const uint32_t min_z{ std::min({v0.position.z, v1.position.z, v2.position.z}) };
+	for (uint32_t py{ min_y }; py < max_y; ++py)
+	{
+		for (uint32_t px{ min_x }; px < max_x; ++px)
+		{
+			const Vector2 pixel{ px + 0.5f, py + 0.5f };
+			RasterHitRecord hit{};
+			if (PointInTriangle(v0, v1, v2, pixel, cull_mode, hit))
+			{
+				surface_info.pixel_buffer[px + py * surface_info.width] =
+					SDL_MapRGB(surface_info.pixel_format_details, nullptr,
+						255, 255, 255);
+
+			}
+		}
+	}
+
+}
+
+bool SoftwareRasterizer::PointInTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
+	const Vector2& pixel, CullMode cull_mode, RasterHitRecord& hit_record)
+{
+	Vector2 pos0{ v0.position };
+	Vector2 pos1{ v1.position };
+	Vector2 pos2{ v2.position };
+
+	Vector2 edge0{ pos1 - pos0 };
+	Vector2 edge1{ pos2 - pos1 };
+	Vector2 edge2{ pos0 - pos2 };
+	float area{ Vector2::Cross(edge0, edge1) };
+
+	switch (cull_mode)
+	{
+	case CullMode::kBackFaceCulling:
+		if (area <= 0.f) return false;
+		break;
+	case CullMode::kFrontFaceCulling:
+		if (area >= 0.f) return false;
+		break;
+	};
+	const float c0{ Vector2::Cross(pixel - pos0, edge0) };
+	const float c1{ Vector2::Cross(pixel - pos1, edge1) };
+	const float c2{ Vector2::Cross(pixel - pos2, edge2) };
+
+	switch (cull_mode)
+	{
+	case CullMode::kBackFaceCulling:
+		if (c0 <= 0.f || c1 <= 0.f || c2 <= 0.f) return false;
+		break;
+	case CullMode::kFrontFaceCulling:
+		if (c0 >= 0.f || c1 >= 0.f || c2 >= 0.f) return false;
+		break;
+	case CullMode::kNoCulling:
+		if (!((c0 <= 0.f && c1 <= 0.f && c2 <= 0.f) || (c0 >= 0.f && c1 >= 0.f && c2 >= 0.f))) return false;
+	};
+
+	(void)hit_record;
+	return true;
+}
+

@@ -4,8 +4,8 @@
 //  Copyright (c) 2026 Matthieu Delaere. All rights reserved.
 //==============================================================
 //--- Renderer Selection ---
-#define SOFTWARE_PATH_TRACER
-//#define SOFTWARE_RASTERIZER
+//#define SOFTWARE_PATH_TRACER
+#define SOFTWARE_RASTERIZER
 //#define HARDWARE_RASTERIZER
 
 //--- Defines ---
@@ -254,10 +254,11 @@ int main(int, char**)
 		//context.scene_manager->CreateScene<DamagedHelmetScene>();
 		//context.scene_manager->CreateScene<AlphaBlendModeTestScene>();
 		//context.scene_manager->CreateScene<PathTraceScene>();
-		//context.scene_manager->CreateScene<DragonAttenuationScene>();
-		context.scene_manager->CreateScene<ChessScene>();
+		context.scene_manager->CreateScene<DragonAttenuationScene>();
+		//context.scene_manager->CreateScene<ChessScene>();
 		//context.scene_manager->CreateScene<WhiteFurnaceScene>();
 	#elif defined(SOFTWARE_RASTERIZER)
+		context.scene_manager->CreateScene<NdcTriangleScene>();
 	#elif defined(HARDWARE_RASTERIZER)
 	#endif
 
