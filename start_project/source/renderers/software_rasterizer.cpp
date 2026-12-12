@@ -33,19 +33,31 @@ void SoftwareRasterizer::Render()
 	Scene* scene{ context_->scene_manager->GetActiveScene() };
 	if (!scene) return;
 
-	const Factory<Primitive>& factory{ scene->primitives_factory };
+	const float aspect_ratio{ surface_info.width / float(surface_info.height) };
+	const float tan_half_fov{ tanf(scene->camera.GetFovAngle() / 360.f * std::numbers::pi_v<float>) }; // /360 bc halved
+	const Matrix view_matrix{ scene->camera.GetView() };
+	const Matrix projection_matrix{ scene->camera.GetProjection(tan_half_fov, aspect_ratio) };
+	const Matrix inv_view{ view_matrix.GetInverse() };
+	const Matrix inv_proj{ projection_matrix.GetInverse() };
 
+	const Factory<Primitive>& factory{ scene->primitives_factory };
+	
 	for (const SceneObject& object : scene->objects)
 	{
 		if (factory.Get(object.primitive_index)->type != PrimitiveType::kTriangleMesh) continue;
 
 		std::unique_ptr<TriangleMesh> mesh{ factory.GetAs<TriangleMesh>(object.primitive_index)->CloneAs<TriangleMesh>() };
+		const Matrix world_matrix{ object.instance_transformation.value_or(Matrix::CreateIdentity()) };
+		//const Matrix inv_world{ world_matrix.GetInverse() };
+		TransformMesh(mesh.get(), world_matrix, inv_view, projection_matrix);
+
 		uint32_t index_count{ uint32_t(mesh->indices.size()) };
 		for (uint32_t index{}; index < index_count; index += 3)
 		{
 			Vertex vertex0{ mesh->vertices[mesh->indices[index]] };
 			Vertex vertex1{ mesh->vertices[mesh->indices[index + 1]] };
 			Vertex vertex2{ mesh->vertices[mesh->indices[index + 2]] };
+			if (NotInFrustum(vertex0.position) || NotInFrustum(vertex1.position)|| NotInFrustum(vertex2.position)) break;
 
 			NdcToScreen(vertex0.position, surface_info.width, surface_info.height);
 			NdcToScreen(vertex1.position, surface_info.width, surface_info.height);
@@ -59,9 +71,6 @@ void SoftwareRasterizer::Render()
 
 void SoftwareRasterizer::NdcToScreen(Vector4& position, uint32_t width, uint32_t height)
 {
-	assert(position.x >= -1.f && position.x <= 1.f);
-	assert(position.y >= -1.f && position.y <= 1.f);
-
 	position.x = (position.x + 1.f) / 2.f * width; // [-1, 1] -> [0, width]
 	position.y = (1 - (position.y + 1.f) / 2.f) * height; // [-1, 1] -> [0, height] but mirrored (origin in top left corner)
 }
@@ -115,9 +124,9 @@ bool SoftwareRasterizer::PointInTriangle(const Vertex& v0, const Vertex& v1, con
 		if (area >= 0.f) return false;
 		break;
 	};
-	const float c0{ Vector2::Cross(pixel - pos0, edge0) };
-	const float c1{ Vector2::Cross(pixel - pos1, edge1) };
-	const float c2{ Vector2::Cross(pixel - pos2, edge2) };
+	const float c0{ Vector2::Cross(edge0, pixel - pos0) };
+	const float c1{ Vector2::Cross(edge1, pixel - pos1) };
+	const float c2{ Vector2::Cross(edge2, pixel - pos2) };
 
 	switch (cull_mode)
 	{
@@ -133,5 +142,26 @@ bool SoftwareRasterizer::PointInTriangle(const Vertex& v0, const Vertex& v1, con
 
 	(void)hit_record;
 	return true;
+}
+
+void SoftwareRasterizer::TransformMesh(TriangleMesh* mesh, const Matrix& world_matrix, const Matrix& view_matrix, const Matrix& projection_matrix)
+{
+	// one wvp matrix to rule them all
+	Matrix ring{ world_matrix * view_matrix * projection_matrix };
+
+	for (Vertex& v : mesh->vertices)
+	{
+		v.position = ring.TransformPoint(v.position);
+		v.position.x /= v.position.w;
+		v.position.y /= v.position.w;
+		v.position.z /= v.position.w;
+	}
+}
+
+bool SoftwareRasterizer::NotInFrustum(const Vector4& ndc_position)
+{
+	return ndc_position.x < -1.f || ndc_position.x > 1.f
+		|| ndc_position.y < -1.f || ndc_position.y > 1.f 
+		|| ndc_position.z < 0.f || ndc_position.z > 1.f;
 }
 

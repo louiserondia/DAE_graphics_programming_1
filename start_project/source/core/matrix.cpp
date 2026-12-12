@@ -353,10 +353,14 @@ Matrix Matrix::CreateLookAtLH(const Vector3& origin, const Vector3& forward, con
 
 Matrix Matrix::CreatePerspectiveFovLH(const float fov_y, const float aspect, const float zn, const float zf)
 {
-	//TODO
-	assert(false && "Not Implemented");
-	(void)fov_y; (void)aspect; (void)zn; (void)zf;
-	return {};
+	Matrix m{};
+
+	m[0][0] = 1.f / (aspect * fov_y);
+	m[1][1] = 1.f / fov_y;
+	m[2][2] = zn / (zn - zf);
+	m[2][3] = 1.f;
+	m[3][2] = -(zf * zn) / (zn - zf);
+	return m;
 }
 
 
@@ -531,7 +535,7 @@ Vector4 Matrix::operator*(const Vector4& v) const
 	for (uint8_t r = 0; r < 4; ++r)
 	{
 		result[r] = data[r][0] * v[0] + data[r][1] * v[1] +
-				data[r][2] * v[2] + data[r][3] * v[3];
+			data[r][2] * v[2] + data[r][3] * v[3];
 	}
 	return result;
 }
@@ -543,7 +547,7 @@ Vector3 Matrix::operator*(const Vector3& v) const
 	for (uint8_t r = 0; r < 3; ++r)
 	{
 		result[r] = data[r][0] * v[0] + data[r][1] * v[1] +
-				data[r][2] * v[2];
+			data[r][2] * v[2];
 	}
 	return result;
 }

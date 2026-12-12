@@ -14,7 +14,8 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
-
+#include <iostream>
+#include <fstream>
 
 namespace gfx
 {
@@ -108,5 +109,31 @@ namespace gfx
 		void InvalidateCache() const;
 		static float ToRadians(const float degrees);
 	};
+
+	//link issue no time rn
+	//std::ofstream& operator<<(std::ofstream& out, const Matrix& m) {
+	//	out << "-------------------------------\n";
+	//	out << m[0][0] << " ";
+	//	out << m[0][1] << " ";
+	//	out << m[0][2] << " ";
+	//	out << m[0][3] << std::endl;
+
+	//	out << m[1][0] << " ";
+	//	out << m[1][1] << " ";
+	//	out << m[1][2] << " ";
+	//	out << m[1][3] << std::endl;
+
+	//	out << m[2][0] << " ";
+	//	out << m[2][1] << " ";
+	//	out << m[2][2] << " ";
+	//	out << m[2][3] << std::endl;
+
+	//	out << m[3][0] << " ";
+	//	out << m[3][1] << " ";
+	//	out << m[3][2] << " ";
+	//	out << m[3][3] << std::endl << std::endl;
+	//	return out;
+	//}
 }
+
 #endif //MATRIX_HEADER
