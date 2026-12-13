@@ -38,6 +38,10 @@ namespace gfx
 		void TransformMesh(TriangleMesh* mesh, const Matrix& world_matrix,
 			const Matrix& view_matrix, const Matrix& projection_matrix);
 		bool NotInFrustum(const Vector4& ndc_position);
+
+		template<typename T>
+		static T InterpolateAttribute(const std::array<T, 3> attributes,
+			const Vector2& barycentric_coordinates);
 	};
 }
 #endif //SOFTWARE_RASTERIZER_HEADER

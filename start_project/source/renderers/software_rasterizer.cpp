@@ -41,7 +41,7 @@ void SoftwareRasterizer::Render()
 	const Matrix inv_proj{ projection_matrix.GetInverse() };
 
 	const Factory<Primitive>& factory{ scene->primitives_factory };
-	
+
 	for (const SceneObject& object : scene->objects)
 	{
 		if (factory.Get(object.primitive_index)->type != PrimitiveType::kTriangleMesh) continue;
@@ -57,7 +57,7 @@ void SoftwareRasterizer::Render()
 			Vertex vertex0{ mesh->vertices[mesh->indices[index]] };
 			Vertex vertex1{ mesh->vertices[mesh->indices[index + 1]] };
 			Vertex vertex2{ mesh->vertices[mesh->indices[index + 2]] };
-			if (NotInFrustum(vertex0.position) || NotInFrustum(vertex1.position)|| NotInFrustum(vertex2.position)) break;
+			if (NotInFrustum(vertex0.position) || NotInFrustum(vertex1.position) || NotInFrustum(vertex2.position)) break;
 
 			NdcToScreen(vertex0.position, surface_info.width, surface_info.height);
 			NdcToScreen(vertex1.position, surface_info.width, surface_info.height);
@@ -91,11 +91,20 @@ void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, c
 		{
 			const Vector2 pixel{ px + 0.5f, py + 0.5f };
 			RasterHitRecord hit{};
+			ColorRgba color{};
+
 			if (PointInTriangle(v0, v1, v2, pixel, cull_mode, hit))
 			{
+				if (v0.color.has_value())
+				{
+					std::array attributes{ *v0.color, *v1.color, *v2.color };
+					color = InterpolateAttribute(attributes, *hit.barycentric_coordinates);
+
+				}
+
 				surface_info.pixel_buffer[px + py * surface_info.width] =
 					SDL_MapRGB(surface_info.pixel_format_details, nullptr,
-						255, 255, 255);
+						uint8_t(color.r * 255), uint8_t(color.g * 255), uint8_t(color.b * 255));
 
 			}
 		}
@@ -124,9 +133,9 @@ bool SoftwareRasterizer::PointInTriangle(const Vertex& v0, const Vertex& v1, con
 		if (area >= 0.f) return false;
 		break;
 	};
-	const float c0{ Vector2::Cross(edge0, pixel - pos0) };
-	const float c1{ Vector2::Cross(edge1, pixel - pos1) };
-	const float c2{ Vector2::Cross(edge2, pixel - pos2) };
+	const float c0{ Vector2::Cross(edge0, pixel - pos0) }; // v0, v1, p
+	const float c1{ Vector2::Cross(edge1, pixel - pos1) }; // v1, v2, p
+	const float c2{ Vector2::Cross(edge2, pixel - pos2) }; // v2, v0, p
 
 	switch (cull_mode)
 	{
@@ -140,7 +149,9 @@ bool SoftwareRasterizer::PointInTriangle(const Vertex& v0, const Vertex& v1, con
 		if (!((c0 <= 0.f && c1 <= 0.f && c2 <= 0.f) || (c0 >= 0.f && c1 >= 0.f && c2 >= 0.f))) return false;
 	};
 
-	(void)hit_record;
+	const float u{ c2 / area }; // edge function opposite to the vertex divided by area
+	const float v{ c0 / area };
+	hit_record.barycentric_coordinates = Vector2{ u, v };
 	return true;
 }
 
@@ -161,7 +172,17 @@ void SoftwareRasterizer::TransformMesh(TriangleMesh* mesh, const Matrix& world_m
 bool SoftwareRasterizer::NotInFrustum(const Vector4& ndc_position)
 {
 	return ndc_position.x < -1.f || ndc_position.x > 1.f
-		|| ndc_position.y < -1.f || ndc_position.y > 1.f 
+		|| ndc_position.y < -1.f || ndc_position.y > 1.f
 		|| ndc_position.z < 0.f || ndc_position.z > 1.f;
 }
 
+template<typename T>
+static T SoftwareRasterizer::InterpolateAttribute(const std::array<T, 3> attributes,
+	const Vector2& barycentric_coordinates)
+{
+	const float w = 1 - barycentric_coordinates.x - barycentric_coordinates.y;
+
+	return attributes[0] * w
+		+ attributes[1] * barycentric_coordinates.x
+		+ attributes[2] * barycentric_coordinates.y;
+}
