@@ -23,7 +23,7 @@ void SoftwareRasterizer::Render()
 {
 	assert(context_ && "Context not available!");
 
-	const SurfaceInfo& surface_info = context_->surface_info;
+	SurfaceInfo& surface_info = context_->surface_info;
 
 	std::fill_n(surface_info.pixel_buffer, surface_info.width * surface_info.height,
 		SDL_MapRGB(surface_info.pixel_format_details, nullptr, uint32_t(.19f * 256), uint32_t(.21f * 256), uint32_t(.26f * 256))
@@ -52,7 +52,6 @@ void SoftwareRasterizer::Render()
 
 		std::unique_ptr<TriangleMesh> mesh{ factory.GetAs<TriangleMesh>(object.primitive_index)->CloneAs<TriangleMesh>() };
 		const Matrix world_matrix{ object.instance_transformation.value_or(Matrix::CreateIdentity()) };
-		//const Matrix inv_world{ world_matrix.GetInverse() };
 		TransformMesh(mesh.get(), world_matrix, inv_view, projection_matrix);
 
 		uint32_t index_count{ uint32_t(mesh->indices.size()) };
@@ -79,10 +78,9 @@ void SoftwareRasterizer::Render()
 			for (uint32_t px{ 0 }; px < surface_info.width; ++px)
 			{
 				uint32_t pixel_idx{ px + py * surface_info.width };
-				const float res{ powf(std::clamp(depth_buffer_[pixel_idx], 0.f, 1.f), 0.5f)};
-				surface_info.pixel_buffer[pixel_idx] =
-					SDL_MapRGB(surface_info.pixel_format_details, nullptr,
-						uint8_t(res * 255), uint8_t(res * 255), uint8_t(res * 255));
+				const float res{ powf(std::clamp(depth_buffer_[pixel_idx], 0.f, 1.f), 0.5f) };
+
+				WritePixel(surface_info, pixel_idx, res, res, res);
 			}
 		}
 	}
@@ -97,29 +95,35 @@ void SoftwareRasterizer::NdcToScreen(Vector4& position, uint32_t width, uint32_t
 void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
 	[[maybe_unused]] uint32_t object_id, [[maybe_unused]] const Scene* scene, CullMode cull_mode)
 {
-	const SurfaceInfo& surface_info = context_->surface_info;
+	SurfaceInfo& surface_info = context_->surface_info;
 
 	const uint32_t min_x{ uint32_t(std::clamp(std::min({v0.position.x, v1.position.x, v2.position.x}), 0.f, float(surface_info.width))) };
 	const uint32_t max_x{ uint32_t(std::clamp(std::max({v0.position.x, v1.position.x, v2.position.x}), 0.f, float(surface_info.width))) };
 	const uint32_t min_y{ uint32_t(std::clamp(std::min({v0.position.y, v1.position.y, v2.position.y}), 0.f, float(surface_info.height))) };
 	const uint32_t max_y{ uint32_t(std::clamp(std::max({v0.position.y, v1.position.y, v2.position.y}), 0.f, float(surface_info.height))) };
-	//const uint32_t min_z{ std::min({v0.position.z, v1.position.z, v2.position.z}) };
+
 	for (uint32_t py{ min_y }; py < max_y; ++py)
 	{
 		for (uint32_t px{ min_x }; px < max_x; ++px)
 		{
+			uint32_t pixel_idx{ px + py * surface_info.width };
+
+			if (context_->debug_params.show_bounding_boxes)
+			{
+				WritePixel(surface_info, pixel_idx, object_id & 1, object_id >> 1 & 1, object_id >> 2 & 1);
+				continue;
+			}
+
 			const Vector2 pixel_pos{ px + 0.5f, py + 0.5f };
 			RasterHitRecord hit{};
-			ColorRgba color{ ColorRgba::White() };
-			uint32_t pixel_idx{ px + py * surface_info.width };
 
 			if (PointInTriangle(v0, v1, v2, pixel_pos, cull_mode, hit))
 			{
+				ColorRgba color{ ColorRgba::White() };
 				if (v0.color.has_value())
 				{
 					std::array colors{ *v0.color, *v1.color, *v2.color };
 					color = InterpolateAttribute(colors, *hit.barycentric_coordinates);
-
 				}
 
 				// depth test
@@ -128,15 +132,10 @@ void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, c
 				if (z <= depth_buffer_[pixel_idx]) continue;
 				else depth_buffer_[pixel_idx] = z;
 
-				// pixel write
-				surface_info.pixel_buffer[pixel_idx] =
-					SDL_MapRGB(surface_info.pixel_format_details, nullptr,
-						uint8_t(color.r * 255), uint8_t(color.g * 255), uint8_t(color.b * 255));
-
+				WritePixel(surface_info, pixel_idx, color);
 			}
 		}
 	}
-
 }
 
 bool SoftwareRasterizer::PointInTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
@@ -201,6 +200,21 @@ bool SoftwareRasterizer::NotInFrustum(const Vector4& ndc_position)
 	return ndc_position.x < -1.f || ndc_position.x > 1.f
 		|| ndc_position.y < -1.f || ndc_position.y > 1.f
 		|| ndc_position.z < 0.f || ndc_position.z > 1.f;
+}
+
+template <typename T>
+void SoftwareRasterizer::WritePixel(SurfaceInfo& surface_info, uint32_t pixel_idx, const T r, const T g, const T b)
+{
+	surface_info.pixel_buffer[pixel_idx] =
+		SDL_MapRGB(surface_info.pixel_format_details, nullptr,
+			uint8_t(r * 255), uint8_t(g * 255), uint8_t(b * 255));
+}
+
+void SoftwareRasterizer::WritePixel(SurfaceInfo& surface_info, uint32_t pixel_idx, const ColorRgba& color)
+{
+	surface_info.pixel_buffer[pixel_idx] =
+		SDL_MapRGB(surface_info.pixel_format_details, nullptr,
+			uint8_t(color.r * 255), uint8_t(color.g * 255), uint8_t(color.b * 255));
 }
 
 template<typename T>

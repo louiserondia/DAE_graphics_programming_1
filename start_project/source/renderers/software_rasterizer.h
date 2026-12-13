@@ -47,6 +47,11 @@ namespace gfx
 	private:
 		std::vector<float> depth_buffer_{};
 		static constexpr float kClearDepth{}; // 0, 1 or max_float depending on convention, here depth [1, 0] so 0
+
+		template <typename T>
+		void WritePixel(SurfaceInfo& surface_info, uint32_t pixel_idx, const T r, const T g, const T b);
+		void WritePixel(SurfaceInfo &surface_info, uint32_t pixel_idx, const ColorRgba &color);
+
 	};
 }
 #endif //SOFTWARE_RASTERIZER_HEADER

@@ -282,6 +282,13 @@ int main(int, char**)
 		SaveScreenshot(surface, window.get(), *context.logger);
 	}});
 
+	// Toggle show_bounding_boxes
+	key_bindings.push_back({ SDL_SCANCODE_B, "B: Toggle show_bounding_boxes",
+		[&surface, &window, &context]()
+	{
+		context.debug_params.show_bounding_boxes = !context.debug_params.show_bounding_boxes;
+	}});
+
 	// Print info.
 	PrintKeyBindings(key_bindings, *context.logger);
 
