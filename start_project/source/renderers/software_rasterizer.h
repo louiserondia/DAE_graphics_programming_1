@@ -10,6 +10,7 @@
 
 //--- Framework Includes ---
 #include <renderer.h>
+#include <vector>
 
 namespace gfx
 {
@@ -42,6 +43,10 @@ namespace gfx
 		template<typename T>
 		static T InterpolateAttribute(const std::array<T, 3> attributes,
 			const Vector2& barycentric_coordinates);
+
+	private:
+		std::vector<float> depth_buffer_{};
+		static constexpr float kClearDepth{}; // 0, 1 or max_float depending on convention, here depth [1, 0] so 0
 	};
 }
 #endif //SOFTWARE_RASTERIZER_HEADER

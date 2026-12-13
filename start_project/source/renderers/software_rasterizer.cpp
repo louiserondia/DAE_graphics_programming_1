@@ -25,9 +25,13 @@ void SoftwareRasterizer::Render()
 
 	const SurfaceInfo& surface_info = context_->surface_info;
 
-	std::fill_n(surface_info.pixel_buffer, uint32_t(surface_info.width * surface_info.height),
+	std::fill_n(surface_info.pixel_buffer, surface_info.width * surface_info.height,
 		SDL_MapRGB(surface_info.pixel_format_details, nullptr, uint32_t(.19f * 256), uint32_t(.21f * 256), uint32_t(.26f * 256))
 	);
+
+	//depth_buffer_.reserve
+	//std::ranges::fill(depth_buffer_, kClearDepth);
+	depth_buffer_.assign(surface_info.width * surface_info.height, kClearDepth);
 
 	//return if no active scene
 	Scene* scene{ context_->scene_manager->GetActiveScene() };
@@ -65,7 +69,22 @@ void SoftwareRasterizer::Render()
 
 			RasterizeTriangle(vertex0, vertex1, vertex2, object.primitive_index, scene, mesh->cull_mode);
 		}
+	}
 
+	// depth debug 
+	if (context_->debug_params.visualization_mode == VisualizationMode::kDepth)
+	{
+		for (uint32_t py{ 0 }; py < surface_info.height; ++py)
+		{
+			for (uint32_t px{ 0 }; px < surface_info.width; ++px)
+			{
+				uint32_t pixel_idx{ px + py * surface_info.width };
+				const float res{ powf(std::clamp(depth_buffer_[pixel_idx], 0.f, 1.f), 0.5f)};
+				surface_info.pixel_buffer[pixel_idx] =
+					SDL_MapRGB(surface_info.pixel_format_details, nullptr,
+						uint8_t(res * 255), uint8_t(res * 255), uint8_t(res * 255));
+			}
+		}
 	}
 }
 
@@ -89,20 +108,28 @@ void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, c
 	{
 		for (uint32_t px{ min_x }; px < max_x; ++px)
 		{
-			const Vector2 pixel{ px + 0.5f, py + 0.5f };
+			const Vector2 pixel_pos{ px + 0.5f, py + 0.5f };
 			RasterHitRecord hit{};
-			ColorRgba color{};
+			ColorRgba color{ ColorRgba::White() };
+			uint32_t pixel_idx{ px + py * surface_info.width };
 
-			if (PointInTriangle(v0, v1, v2, pixel, cull_mode, hit))
+			if (PointInTriangle(v0, v1, v2, pixel_pos, cull_mode, hit))
 			{
 				if (v0.color.has_value())
 				{
-					std::array attributes{ *v0.color, *v1.color, *v2.color };
-					color = InterpolateAttribute(attributes, *hit.barycentric_coordinates);
+					std::array colors{ *v0.color, *v1.color, *v2.color };
+					color = InterpolateAttribute(colors, *hit.barycentric_coordinates);
 
 				}
 
-				surface_info.pixel_buffer[px + py * surface_info.width] =
+				// depth test
+				std::array zs{ v0.position.z, v1.position.z, v2.position.z };
+				float z{ InterpolateAttribute(zs, *hit.barycentric_coordinates) };
+				if (z <= depth_buffer_[pixel_idx]) continue;
+				else depth_buffer_[pixel_idx] = z;
+
+				// pixel write
+				surface_info.pixel_buffer[pixel_idx] =
 					SDL_MapRGB(surface_info.pixel_format_details, nullptr,
 						uint8_t(color.r * 255), uint8_t(color.g * 255), uint8_t(color.b * 255));
 
