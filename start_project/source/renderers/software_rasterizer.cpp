@@ -5,6 +5,7 @@
 //==============================================================
 #include <software_rasterizer.h>
 #include <scenes.h>
+#include <type_traits>
 using namespace gfx;
 
 // =============================================================================
@@ -205,6 +206,9 @@ bool SoftwareRasterizer::NotInFrustum(const Vector4& ndc_position)
 template <typename T>
 void SoftwareRasterizer::WritePixel(SurfaceInfo& surface_info, uint32_t pixel_idx, const T r, const T g, const T b)
 {
+	static_assert(std::is_constructible_v<T, uint8_t>, "T must be castable to uint8_t");
+	//static_assert(std::is_convertible_v<T, uint8_t>, "T must be convertible to uint8_t");
+
 	surface_info.pixel_buffer[pixel_idx] =
 		SDL_MapRGB(surface_info.pixel_format_details, nullptr,
 			uint8_t(r * 255), uint8_t(g * 255), uint8_t(b * 255));
