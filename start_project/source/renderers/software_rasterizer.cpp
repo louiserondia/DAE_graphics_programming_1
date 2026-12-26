@@ -55,13 +55,20 @@ void SoftwareRasterizer::Render()
 		const Matrix world_matrix{ object.instance_transformation.value_or(Matrix::CreateIdentity()) };
 		TransformMesh(mesh.get(), world_matrix, inv_view, projection_matrix);
 
-		uint32_t index_count{ uint32_t(mesh->indices.size()) };
-		for (uint32_t index{}; index < index_count; index += 3)
+		bool is_strip{ mesh->primitive_topology == PrimitiveTopology::kTriangleStrip };
+		size_t index_count{ is_strip ? mesh->indices.size() - 2 : uint32_t(mesh->indices.size()) };
+		uint32_t step{ is_strip ? 1u : 3u };
+		for (uint32_t index{}; index < index_count; index += step)
 		{
 			Vertex vertex0{ mesh->vertices[mesh->indices[index]] };
 			Vertex vertex1{ mesh->vertices[mesh->indices[index + 1]] };
 			Vertex vertex2{ mesh->vertices[mesh->indices[index + 2]] };
 			if (NotInFrustum(vertex0.position) || NotInFrustum(vertex1.position) || NotInFrustum(vertex2.position)) continue;
+
+			if (is_strip && (index & 1) == 1) // odd has to be flipped
+			{
+				std::swap(vertex1, vertex2);
+			}
 
 			NdcToScreen(vertex0.position, surface_info.width, surface_info.height);
 			NdcToScreen(vertex1.position, surface_info.width, surface_info.height);
@@ -194,7 +201,6 @@ void SoftwareRasterizer::TransformMesh(TriangleMesh* mesh, const Matrix& world_m
 			v.tangent = world_matrix.TransformNormal(*v.tangent);
 		if (v.bitangent.has_value())
 			v.bitangent = world_matrix.TransformNormal(*v.bitangent);
-
 	}
 
 

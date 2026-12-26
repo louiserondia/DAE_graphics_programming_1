@@ -253,7 +253,10 @@ void TriangleMesh::UpdateAABB()
 	std::iota(bvh_tri_indices.begin(), bvh_tri_indices.end(), 0); // could push back in loop
 	std::vector<std::pair<Vector4, AABB>> triangles(count);
 
-	for (size_t i{}; i < indices.size(); i += 3)
+	bool is_strip{ primitive_topology == PrimitiveTopology::kTriangleStrip };
+	size_t index_count{ is_strip ? indices.size() - 2 : indices.size() };
+	uint32_t step{ is_strip ? 1u : 3u };
+	for (uint32_t i{}; i < index_count; i += step)
 	{
 		Triangle t{
 			vertices[indices[i]].position,
