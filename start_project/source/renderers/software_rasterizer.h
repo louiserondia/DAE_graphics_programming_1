@@ -40,9 +40,19 @@ namespace gfx
 			const Matrix& view_matrix, const Matrix& projection_matrix);
 		bool NotInFrustum(const Vector4& ndc_position);
 
+		ColorRgba ShadeFragment(const ShadingInput& si, uint32_t object_id, const Scene* scene);
+
 		template<typename T>
 		static T InterpolateAttribute(const std::array<T, 3> attributes,
-			const Vector2& barycentric_coordinates);
+			const Vector2& barycentric_coordinates, 
+			const std::optional<std::array<float, 3>>& depths);
+
+		void InterpolateAllAttributes(
+			const Vertex& v0, const Vertex& v1, const Vertex& v2,
+			const RasterHitRecord& hit_record,
+			const std::optional<std::array<float, 3>> vertex_depths,
+			float inv_interp_depth_w,
+			ShadingInput& si);
 
 	private:
 		std::vector<float> depth_buffer_{};

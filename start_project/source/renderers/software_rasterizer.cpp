@@ -13,7 +13,8 @@ using namespace gfx;
 // =============================================================================
 SoftwareRasterizer::SoftwareRasterizer(Context* const context)
 	: Renderer(context)
-{}
+{
+}
 
 SoftwareRasterizer::~SoftwareRasterizer() = default;
 
@@ -34,7 +35,6 @@ void SoftwareRasterizer::Render()
 	//std::ranges::fill(depth_buffer_, kClearDepth);
 	depth_buffer_.assign(surface_info.width * surface_info.height, kClearDepth);
 
-	//return if no active scene
 	Scene* scene{ context_->scene_manager->GetActiveScene() };
 	if (!scene) return;
 
@@ -61,7 +61,7 @@ void SoftwareRasterizer::Render()
 			Vertex vertex0{ mesh->vertices[mesh->indices[index]] };
 			Vertex vertex1{ mesh->vertices[mesh->indices[index + 1]] };
 			Vertex vertex2{ mesh->vertices[mesh->indices[index + 2]] };
-			if (NotInFrustum(vertex0.position) || NotInFrustum(vertex1.position) || NotInFrustum(vertex2.position)) break;
+			if (NotInFrustum(vertex0.position) || NotInFrustum(vertex1.position) || NotInFrustum(vertex2.position)) continue;
 
 			NdcToScreen(vertex0.position, surface_info.width, surface_info.height);
 			NdcToScreen(vertex1.position, surface_info.width, surface_info.height);
@@ -71,7 +71,6 @@ void SoftwareRasterizer::Render()
 		}
 	}
 
-	// depth debug 
 	if (context_->debug_params.visualization_mode == VisualizationMode::kDepth)
 	{
 		for (uint32_t py{ 0 }; py < surface_info.height; ++py)
@@ -98,10 +97,10 @@ void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, c
 {
 	SurfaceInfo& surface_info = context_->surface_info;
 
-	const uint32_t min_x{ uint32_t(std::clamp(std::min({v0.position.x, v1.position.x, v2.position.x}), 0.f, float(surface_info.width))) };
-	const uint32_t max_x{ uint32_t(std::clamp(std::max({v0.position.x, v1.position.x, v2.position.x}), 0.f, float(surface_info.width))) };
-	const uint32_t min_y{ uint32_t(std::clamp(std::min({v0.position.y, v1.position.y, v2.position.y}), 0.f, float(surface_info.height))) };
-	const uint32_t max_y{ uint32_t(std::clamp(std::max({v0.position.y, v1.position.y, v2.position.y}), 0.f, float(surface_info.height))) };
+	const uint32_t min_x{ uint32_t(std::clamp(std::min({ v0.position.x, v1.position.x, v2.position.x }), 0.f, float(surface_info.width))) };
+	const uint32_t max_x{ uint32_t(std::clamp(std::max({ v0.position.x, v1.position.x, v2.position.x }), 0.f, float(surface_info.width))) };
+	const uint32_t min_y{ uint32_t(std::clamp(std::min({ v0.position.y, v1.position.y, v2.position.y }), 0.f, float(surface_info.height))) };
+	const uint32_t max_y{ uint32_t(std::clamp(std::max({ v0.position.y, v1.position.y, v2.position.y }), 0.f, float(surface_info.height))) };
 
 	for (uint32_t py{ min_y }; py < max_y; ++py)
 	{
@@ -120,16 +119,13 @@ void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, c
 
 			if (PointInTriangle(v0, v1, v2, pixel_pos, cull_mode, hit))
 			{
-				ColorRgba color{ ColorRgba::White() };
-				if (v0.color.has_value())
-				{
-					std::array colors{ *v0.color, *v1.color, *v2.color };
-					color = InterpolateAttribute(colors, *hit.barycentric_coordinates);
-				}
+				ShadingInput si;
+				InterpolateAllAttributes(v0, v1, v2, hit, std::nullopt, 1.f, si);
+				ColorRgba color{ ShadeFragment(si, object_id, scene) };
 
 				// depth test
 				std::array zs{ v0.position.z, v1.position.z, v2.position.z };
-				float z{ InterpolateAttribute(zs, *hit.barycentric_coordinates) };
+				float z{ InterpolateAttribute(zs, *hit.barycentric_coordinates, std::nullopt) };
 				if (z <= depth_buffer_[pixel_idx]) continue;
 				else depth_buffer_[pixel_idx] = z;
 
@@ -190,10 +186,18 @@ void SoftwareRasterizer::TransformMesh(TriangleMesh* mesh, const Matrix& world_m
 	for (Vertex& v : mesh->vertices)
 	{
 		v.position = ring.TransformPoint(v.position);
-		v.position.x /= v.position.w;
-		v.position.y /= v.position.w;
-		v.position.z /= v.position.w;
+		v.position /= v.position.w;
+
+		if (v.normal.has_value())
+			v.normal = world_matrix.TransformNormal(*v.normal);
+		if (v.tangent.has_value())
+			v.tangent = world_matrix.TransformNormal(*v.tangent);
+		if (v.bitangent.has_value())
+			v.bitangent = world_matrix.TransformNormal(*v.bitangent);
+
 	}
+
+
 }
 
 bool SoftwareRasterizer::NotInFrustum(const Vector4& ndc_position)
@@ -201,6 +205,24 @@ bool SoftwareRasterizer::NotInFrustum(const Vector4& ndc_position)
 	return ndc_position.x < -1.f || ndc_position.x > 1.f
 		|| ndc_position.y < -1.f || ndc_position.y > 1.f
 		|| ndc_position.z < 0.f || ndc_position.z > 1.f;
+}
+
+ColorRgba gfx::SoftwareRasterizer::ShadeFragment(const ShadingInput& si, uint32_t object_id, const Scene* scene)
+{
+	(void)object_id;
+	(void)scene;
+
+	if (context_->debug_params.visualization_mode == VisualizationMode::kNormals)
+	{
+		return (si.world_normal + Vector3{ 1, 1, 1 }) / 2;
+	}
+	if (context_->debug_params.visualization_mode == VisualizationMode::kUV)
+	{
+		if (!si.texture_coordinates.has_value()) return ColorRgba::White();
+		return { si.texture_coordinates->x, si.texture_coordinates->y, 0.f };
+	}
+	return si.color.value();
+
 }
 
 template <typename T>
@@ -223,11 +245,50 @@ void SoftwareRasterizer::WritePixel(SurfaceInfo& surface_info, uint32_t pixel_id
 
 template<typename T>
 static T SoftwareRasterizer::InterpolateAttribute(const std::array<T, 3> attributes,
-	const Vector2& barycentric_coordinates)
+	const Vector2& barycentric_coordinates,
+	const std::optional<std::array<float, 3>>& depths)
 {
 	const float w = 1 - barycentric_coordinates.x - barycentric_coordinates.y;
 
-	return attributes[0] * w
-		+ attributes[1] * barycentric_coordinates.x
-		+ attributes[2] * barycentric_coordinates.y;
+	if (depths.has_value())
+	{
+		return attributes[0] * w * depths.value()[0]
+			+ attributes[1] * barycentric_coordinates.x * depths.value()[1]
+			+ attributes[2] * barycentric_coordinates.y * depths.value()[2];
+	}
+	else {
+		return attributes[0] * w
+			+ attributes[1] * barycentric_coordinates.x
+			+ attributes[2] * barycentric_coordinates.y;
+	}
+}
+
+void SoftwareRasterizer::InterpolateAllAttributes(
+	const Vertex& v0, const Vertex& v1, const Vertex& v2,
+	const RasterHitRecord& hit_record,
+	const std::optional<std::array<float, 3>> vertex_depths,
+	float inv_interp_depth_w,
+	ShadingInput& si)
+{
+	(void)inv_interp_depth_w;
+	if (!hit_record.barycentric_coordinates.has_value())
+		return;
+
+	si.world_normal = InterpolateAttribute<Vector3>({ v0.position, v1.position, v2.position }, *hit_record.barycentric_coordinates, vertex_depths);
+
+	if (v0.color.has_value() && v1.color.has_value() && v2.color.has_value())
+		si.color = InterpolateAttribute<Vector3>({ *v0.color, *v1.color, *v2.color }, *hit_record.barycentric_coordinates, vertex_depths);
+	else si.color = Vector3{ 1.f, 1.f, 1.f };
+
+	if (v0.texture_coordinates.has_value() && v1.texture_coordinates.has_value() && v2.texture_coordinates.has_value())
+		si.texture_coordinates = InterpolateAttribute<Vector2>({ *v0.texture_coordinates, *v1.texture_coordinates, *v2.texture_coordinates }, *hit_record.barycentric_coordinates, vertex_depths);
+
+	if (v0.normal.has_value() && v1.normal.has_value() && v2.normal.has_value())
+		si.world_normal = InterpolateAttribute<Vector3>({ *v0.normal, *v1.normal, *v2.normal }, *hit_record.barycentric_coordinates, vertex_depths).Normalized();
+
+	if (v0.tangent.has_value() && v1.tangent.has_value() && v2.tangent.has_value())
+		si.world_tangent = InterpolateAttribute<Vector3>({ *v0.tangent, *v1.tangent, *v2.tangent }, *hit_record.barycentric_coordinates, vertex_depths).Normalized();
+
+	if (v0.bitangent.has_value() && v1.bitangent.has_value() && v2.bitangent.has_value())
+		si.world_bitangent = InterpolateAttribute<Vector3>({ *v0.bitangent, *v1.bitangent, *v2.bitangent }, *hit_record.barycentric_coordinates, vertex_depths).Normalized();
 }
