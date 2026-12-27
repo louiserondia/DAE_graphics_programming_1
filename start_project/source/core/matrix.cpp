@@ -348,7 +348,12 @@ Matrix Matrix::Inverse(const Matrix& m)
 
 Matrix Matrix::CreateLookAtLH(const Vector3& origin, const Vector3& forward, const Vector3& up, const Vector3& right)
 {
-	return Matrix{ right, up, forward, origin };
+	return {
+		{ right.x, up.x, forward.x, 0 },
+		{ right.y, up.y, forward.y, 0 },
+		{ right.z, up.z, forward.z, 0 },
+		{ -Vector3::Dot(right, origin), -Vector3::Dot(up, origin), -Vector3::Dot(forward, origin), 1 }
+	};
 }
 
 Matrix Matrix::CreatePerspectiveFovLH(const float fov_y, const float aspect, const float zn, const float zf)

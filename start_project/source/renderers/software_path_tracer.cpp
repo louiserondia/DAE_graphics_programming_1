@@ -75,9 +75,8 @@ void SoftwarePathTracer::Render()
 
 		ColorRgba final_color{};
 
-		view_ray.direction = inverseViewMatrix * GetRayDirection(pixel_index, px, py, float(width), float(height), hash_state);
+		view_ray.direction = inverseViewMatrix.TransformVector(GetRayDirection(pixel_index, px, py, float(width), float(height), hash_state));
 		view_ray.direction.Normalize();
-
 
 		if (is_sampling_view)
 		{

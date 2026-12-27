@@ -29,22 +29,17 @@ namespace gfx
 
 		//--- Public Functions ---
 		void Render() override;
-
-		static void NdcToScreen(Vector4& position, uint32_t width, uint32_t height);
 		void RasterizeTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
 			uint32_t object_id, const Scene* scene, CullMode cull_mode);
-		bool PointInTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
-			const Vector2& pixel, CullMode cull_mode, RasterHitRecord& hit_record);
-
-		void TransformMesh(TriangleMesh* mesh, const Matrix& world_matrix,
-			const Matrix& view_matrix, const Matrix& projection_matrix);
-		bool NotInFrustum(const Vector4& ndc_position);
 
 		ColorRgba ShadeFragment(const ShadingInput& si, uint32_t object_id, const Scene* scene);
 
+		void TransformMesh(TriangleMesh* mesh, const Matrix& world_matrix,
+			const Matrix& view_matrix, const Matrix& projection_matrix);
+
 		template<typename T>
 		static T InterpolateAttribute(const std::array<T, 3> attributes,
-			const Vector2& barycentric_coordinates, 
+			const Vector2& barycentric_coordinates,
 			const std::optional<std::array<float, 3>>& depths = std::nullopt,
 			float inv_interpolated_depth_w = 1.f);
 
@@ -55,13 +50,30 @@ namespace gfx
 			float inv_interp_depth_w,
 			ShadingInput& si);
 
+		static Vector3 GetWorldPositionFromDepth(
+			float depth,
+			int px, int py,
+			uint32_t screen_width, uint32_t screen_height,
+			const Matrix& inv_proj, const Matrix& inv_view
+		);
+
+		bool PointInTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
+			const Vector2& pixel, CullMode cull_mode, RasterHitRecord& hit_record);
+		bool NotInFrustum(const Vector4& ndc_position);
+		static void NdcToScreen(Vector4& position, uint32_t width, uint32_t height);
+		static void ScreenToNdc(Vector4& position, uint32_t width, uint32_t height);
+
 	private:
+		Matrix inv_view{};
+		Matrix inv_proj{};
+		Vector3 cam_pos{};
+
 		std::vector<float> depth_buffer_{};
 		static constexpr float kClearDepth{}; // 0, 1 or max_float depending on convention, here depth [1, 0] so 0
 
 		template <typename T>
 		void WritePixel(SurfaceInfo& surface_info, uint32_t pixel_idx, const T r, const T g, const T b);
-		void WritePixel(SurfaceInfo &surface_info, uint32_t pixel_idx, const ColorRgba &color);
+		void WritePixel(SurfaceInfo& surface_info, uint32_t pixel_idx, const ColorRgba& color);
 
 	};
 }
