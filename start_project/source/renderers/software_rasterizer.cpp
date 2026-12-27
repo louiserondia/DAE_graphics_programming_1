@@ -147,20 +147,13 @@ void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, c
 
 				ColorRgba color{ ShadeFragment(si, object_id, scene) };
 
-				//const Vector3& vd{ si.view_direction };
-				//color = ColorRgba{
-				//	(vd.x + 1) * 0.5f, 
-				//	(vd.y + 1) * 0.5f, 
-				//	(vd.z + 1) * 0.5f 
-				//};
-
 				WritePixel(surface_info, pixel_idx, color);
 			}
 		}
 	}
 }
 
-ColorRgba gfx::SoftwareRasterizer::ShadeFragment(const ShadingInput& si, uint32_t object_id, const Scene* scene)
+ColorRgba gfx::SoftwareRasterizer::ShadeFragment(ShadingInput& si, uint32_t object_id, const Scene* scene)
 {
 	(void)object_id;
 	(void)scene;
@@ -179,7 +172,48 @@ ColorRgba gfx::SoftwareRasterizer::ShadeFragment(const ShadingInput& si, uint32_
 	Material* material{ scene->materials_factory.Get(object.material_index) };
 	SurfaceProperties sp{ material->GetSurfaceProperties(si, scene->textures_factory) };
 
-	return material->Shade(si, sp).ToSrgb();
+	if (dynamic_cast<UnlitMaterial*>(material))
+		return material->Shade(si, sp).ToSrgb();
+
+	si.world_normal = sp.shading_normal;
+	ColorRgba color{};
+	for (const Light* light : scene->lights_factory.GetAllOfType<Light>())
+	{
+		if (light->type == LightType::kDirectional)
+			si.light_direction = -light->direction;
+		else if (light->type == LightType::kPoint)
+			si.light_direction = light->direction - si.world_position;
+
+		si.world_normal = sp.shading_normal;
+
+		float cos_theta{ Vector3::Dot(si.world_normal, si.light_direction) };
+		if (cos_theta <= 0.f) continue;
+
+		ColorRgba radiance{ CalculateRadiance(light, si.world_position) };
+		auto brdf = material->Shade(si, sp);
+		color += radiance * cos_theta * brdf;
+	}
+
+	return color.ToSrgb();
+}
+
+
+[[nodiscard]]
+ColorRgba SoftwareRasterizer::CalculateRadiance(const Light* light, const Vector3& world_position) const
+{
+	switch (light->type)
+	{
+	case LightType::kPoint:
+	{
+		const float dist_square{ (world_position - light->origin).SqrMagnitude() };
+
+		return light->color * (light->intensity / dist_square);
+	}
+	case LightType::kDirectional:
+		return light->color * light->intensity;
+	default:
+		return ColorRgba{};
+	}
 }
 
 template <typename T>

@@ -46,14 +46,17 @@ namespace gfx
 		//--- Functions ---
 		void MoveForward(const float delta)
 		{
+			UpdateView();
 			position_ += forward_ * delta; dirty_ = true;
 		}
 		void MoveRight(const float delta)
 		{
+			UpdateView();
 			position_ += right_ * delta; dirty_ = true;
 		}
 		void MoveUp(const float delta)
 		{
+			UpdateView();
 			position_ += Vector4::UnitY() * delta; dirty_ = true;
 		}
 
@@ -84,7 +87,7 @@ namespace gfx
 		const Vector4& GetForward() const { return forward_; }
 		float GetFovAngle() const { return fov_angle_; }
 
-		const Matrix& GetView() const { return view_; }
+		const Matrix& GetView() { UpdateView(); return view_; }
 
 		const Matrix& GetProjection(const float fov_y, const float aspect_ratio)
 		{

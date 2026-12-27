@@ -638,7 +638,6 @@ float gfx::SoftwarePathTracer::TraceAO(const ShadingInput& si, uint32_t pixel_in
 		if (sample.pdf > 0)
 			sum += f / sample.pdf;
 	}
-
 	return sum /= float(ao_sample_count);
 }
 

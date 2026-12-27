@@ -19,7 +19,8 @@ using namespace gfx;
 Matrix::Matrix(const Vector3& x_axis, const Vector3& y_axis, const Vector3& z_axis, const Vector3& t) :
 	Matrix({ x_axis.x, x_axis.y, x_axis.z, 0 }, { y_axis.x, y_axis.y, y_axis.z, 0 },
 		{ z_axis.x, z_axis.y, z_axis.z, 0 }, { t.x, t.y, t.z, 1 })
-{}
+{
+}
 
 Matrix::Matrix(const Vector4& x_axis, const Vector4& y_axis, const Vector4& z_axis, const Vector4& t)
 {
@@ -358,14 +359,14 @@ Matrix Matrix::CreateLookAtLH(const Vector3& origin, const Vector3& forward, con
 
 Matrix Matrix::CreatePerspectiveFovLH(const float fov_y, const float aspect, const float zn, const float zf)
 {
-	Matrix m{};
-
-	m[0][0] = 1.f / (aspect * fov_y);
-	m[1][1] = 1.f / fov_y;
-	m[2][2] = zn / (zn - zf);
-	m[2][3] = 1.f;
-	m[3][2] = -(zf * zn) / (zn - zf);
-	return m;
+	return
+		Matrix{
+			Vector4{ 1 / aspect / fov_y, 0, 0, 0 },
+			Vector4{ 0, 1 / fov_y, 0, 0 },
+			Vector4{ 0, 0, zn / (zn - zf), 1 },
+			Vector4{ 0, 0, -(zf * zn) / (zn - zf), 0
+		}
+	};
 }
 
 
@@ -436,30 +437,30 @@ Matrix Matrix::CreateRotationX(const float pitch, const bool in_degrees)
 {
 	const float angle = in_degrees ? ToRadians(pitch) : pitch;
 	return {
-		{1, 0, 0, 0},
-		{0, std::cos(angle), -std::sin(angle), 0},
-		{0, std::sin(angle), std::cos(angle), 0},
-		{0, 0, 0, 1} };
+		{ 1, 0, 0, 0 },
+		{ 0, std::cos(angle), -std::sin(angle), 0 },
+		{ 0, std::sin(angle), std::cos(angle), 0 },
+		{ 0, 0, 0, 1 } };
 }
 
 Matrix Matrix::CreateRotationY(const float yaw, const bool in_degrees)
 {
 	const float angle = in_degrees ? ToRadians(yaw) : yaw;
 	return {
-		{std::cos(angle), 0, std::sin(angle), 0},
-		{0, 1, 0, 0},
-		{-std::sin(angle), 0, std::cos(angle), 0},
-		{0, 0, 0, 1} };
+		{ std::cos(angle), 0, std::sin(angle), 0 },
+		{ 0, 1, 0, 0 },
+		{ -std::sin(angle), 0, std::cos(angle), 0 },
+		{ 0, 0, 0, 1 } };
 }
 
 Matrix Matrix::CreateRotationZ(const float roll, const bool in_degrees)
 {
 	const float angle = in_degrees ? ToRadians(roll) : roll;
 	return {
-		{std::cos(angle), -std::sin(angle), 0, 0},
-		{std::sin(angle), std::cos(angle), 0, 0},
-		{0, 0, 1, 0},
-		{0, 0, 0, 1} };
+		{ std::cos(angle), -std::sin(angle), 0, 0 },
+		{ std::sin(angle), std::cos(angle), 0, 0 },
+		{ 0, 0, 1, 0 },
+		{ 0, 0, 0, 1 } };
 }
 
 Matrix Matrix::CreateRotation(const Vector3& r, const bool in_degrees)
@@ -485,15 +486,15 @@ Matrix Matrix::CreateRotationAxis(const Vector3& axis, const float angle, const 
 	const float z{ normalized_axis.z };
 
 	return Matrix{
-		{cos_angle + x * x * one_minus_cos, x * y * one_minus_cos - z * sin_angle, x * z * one_minus_cos + y * sin_angle, 0},
-		{y * x * one_minus_cos + z * sin_angle, cos_angle + y * y * one_minus_cos, y * z * one_minus_cos - x * sin_angle, 0},
-		{z * x * one_minus_cos - y * sin_angle, z * y * one_minus_cos + x * sin_angle, cos_angle + z * z * one_minus_cos, 0},
-		{0, 0, 0, 1} };
+		{ cos_angle + x * x * one_minus_cos, x * y * one_minus_cos - z * sin_angle, x * z * one_minus_cos + y * sin_angle, 0 },
+		{ y * x * one_minus_cos + z * sin_angle, cos_angle + y * y * one_minus_cos, y * z * one_minus_cos - x * sin_angle, 0 },
+		{ z * x * one_minus_cos - y * sin_angle, z * y * one_minus_cos + x * sin_angle, cos_angle + z * z * one_minus_cos, 0 },
+		{ 0, 0, 0, 1 } };
 }
 
 Matrix Matrix::CreateScale(float sx, float sy, float sz)
 {
-	return { {sx, 0, 0, 0}, {0, sy, 0, 0}, {0, 0, sz, 0}, {0, 0, 0, 1} };
+	return { { sx, 0, 0, 0 },{ 0, sy, 0, 0 },{ 0, 0, sz, 0 },{ 0, 0, 0, 1 } };
 }
 
 Matrix Matrix::CreateScale(const Vector3& s)

@@ -32,7 +32,10 @@ namespace gfx
 		void RasterizeTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
 			uint32_t object_id, const Scene* scene, CullMode cull_mode);
 
-		ColorRgba ShadeFragment(const ShadingInput& si, uint32_t object_id, const Scene* scene);
+		ColorRgba ShadeFragment(ShadingInput& si, uint32_t object_id, const Scene* scene);
+
+		ColorRgba CalculateRadiance(const Light* light, const Vector3& world_position) const;
+
 
 		void TransformMesh(TriangleMesh* mesh, const Matrix& world_matrix,
 			const Matrix& view_matrix, const Matrix& projection_matrix);
