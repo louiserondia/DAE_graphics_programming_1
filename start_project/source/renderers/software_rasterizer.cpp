@@ -126,15 +126,19 @@ void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, c
 
 			if (PointInTriangle(v0, v1, v2, pixel_pos, cull_mode, hit))
 			{
-				ShadingInput si;
-				InterpolateAllAttributes(v0, v1, v2, hit, std::nullopt, 1.f, si);
-				ColorRgba color{ ShadeFragment(si, object_id, scene) };
-
 				// depth test
 				std::array zs{ v0.position.z, v1.position.z, v2.position.z };
 				float z{ InterpolateAttribute(zs, *hit.barycentric_coordinates, std::nullopt) };
 				if (z <= depth_buffer_[pixel_idx]) continue;
 				else depth_buffer_[pixel_idx] = z;
+
+				std::array<float, 3> vertex_depths{ v0.position.w, v1.position.w, v2.position.w };
+				float inv_interp_depth_w{ 1 / InterpolateAttribute<float>(
+					{ 1.f / v0.position.w, 1.f / v1.position.w, 1.f / v2.position.w }, *hit.barycentric_coordinates) };
+
+				ShadingInput si;
+				InterpolateAllAttributes(v0, v1, v2, hit, vertex_depths, inv_interp_depth_w, si);
+				ColorRgba color{ ShadeFragment(si, object_id, scene) };
 
 				WritePixel(surface_info, pixel_idx, color);
 			}
@@ -193,7 +197,9 @@ void SoftwareRasterizer::TransformMesh(TriangleMesh* mesh, const Matrix& world_m
 	for (Vertex& v : mesh->vertices)
 	{
 		v.position = ring.TransformPoint(v.position);
-		v.position /= v.position.w;
+		v.position.x /= v.position.w;
+		v.position.y /= v.position.w;
+		v.position.z /= v.position.w; //every axis except for w
 
 		if (v.normal.has_value())
 			v.normal = world_matrix.TransformNormal(*v.normal);
@@ -227,8 +233,8 @@ ColorRgba gfx::SoftwareRasterizer::ShadeFragment(const ShadingInput& si, uint32_
 		if (!si.texture_coordinates.has_value()) return ColorRgba::White();
 		return { si.texture_coordinates->x, si.texture_coordinates->y, 0.f };
 	}
-	
-	const SceneObject &object{ scene->objects[object_id] };
+
+	const SceneObject& object{ scene->objects[object_id] };
 	Material* material{ scene->materials_factory.Get(object.material_index) };
 	SurfaceProperties sp{ material->GetSurfaceProperties(si, scene->textures_factory) };
 
@@ -256,15 +262,17 @@ void SoftwareRasterizer::WritePixel(SurfaceInfo& surface_info, uint32_t pixel_id
 template<typename T>
 static T SoftwareRasterizer::InterpolateAttribute(const std::array<T, 3> attributes,
 	const Vector2& barycentric_coordinates,
-	const std::optional<std::array<float, 3>>& depths)
+	const std::optional<std::array<float, 3>>& depths,
+	float inv_interp_depth_w
+)
 {
 	const float w = 1 - barycentric_coordinates.x - barycentric_coordinates.y;
 
 	if (depths.has_value())
 	{
-		return attributes[0] * w * depths.value()[0]
-			+ attributes[1] * barycentric_coordinates.x * depths.value()[1]
-			+ attributes[2] * barycentric_coordinates.y * depths.value()[2];
+		return ((attributes[0] / depths.value()[0]) * w
+			+ (attributes[1] / depths.value()[1]) * barycentric_coordinates.x
+			+ (attributes[2] / depths.value()[2]) * barycentric_coordinates.y) * inv_interp_depth_w;
 	}
 	else {
 		return attributes[0] * w
@@ -275,30 +283,50 @@ static T SoftwareRasterizer::InterpolateAttribute(const std::array<T, 3> attribu
 
 void SoftwareRasterizer::InterpolateAllAttributes(
 	const Vertex& v0, const Vertex& v1, const Vertex& v2,
-	const RasterHitRecord& hit_record,
+	const RasterHitRecord& hit,
 	const std::optional<std::array<float, 3>> vertex_depths,
 	float inv_interp_depth_w,
 	ShadingInput& si)
 {
 	(void)inv_interp_depth_w;
-	if (!hit_record.barycentric_coordinates.has_value())
+	if (!hit.barycentric_coordinates.has_value())
 		return;
 
-	si.world_normal = InterpolateAttribute<Vector3>({ v0.position, v1.position, v2.position }, *hit_record.barycentric_coordinates, vertex_depths);
+	si.world_normal = InterpolateAttribute<Vector3>(
+		{ v0.position, v1.position, v2.position },
+		*hit.barycentric_coordinates, vertex_depths, inv_interp_depth_w);
 
 	if (v0.color.has_value() && v1.color.has_value() && v2.color.has_value())
-		si.color = InterpolateAttribute<Vector3>({ *v0.color, *v1.color, *v2.color }, *hit_record.barycentric_coordinates, vertex_depths);
-	else si.color = Vector3{ 1.f, 1.f, 1.f };
+	{
+		si.color = InterpolateAttribute<Vector3>(
+			{ *v0.color, *v1.color, *v2.color },
+			*hit.barycentric_coordinates, vertex_depths, inv_interp_depth_w);
+	}
+	else
+		si.color = Vector3{ 1.f, 1.f, 1.f };
 
 	if (v0.texture_coordinates.has_value() && v1.texture_coordinates.has_value() && v2.texture_coordinates.has_value())
-		si.texture_coordinates = InterpolateAttribute<Vector2>({ *v0.texture_coordinates, *v1.texture_coordinates, *v2.texture_coordinates }, *hit_record.barycentric_coordinates, vertex_depths);
-
+	{
+		si.texture_coordinates = InterpolateAttribute<Vector2>(
+			{ *v0.texture_coordinates, *v1.texture_coordinates, *v2.texture_coordinates },
+			*hit.barycentric_coordinates, vertex_depths, inv_interp_depth_w);
+	}
 	if (v0.normal.has_value() && v1.normal.has_value() && v2.normal.has_value())
-		si.world_normal = InterpolateAttribute<Vector3>({ *v0.normal, *v1.normal, *v2.normal }, *hit_record.barycentric_coordinates, vertex_depths).Normalized();
-
+	{
+		si.world_normal = InterpolateAttribute<Vector3>(
+			{ *v0.normal, *v1.normal, *v2.normal },
+			*hit.barycentric_coordinates, vertex_depths, inv_interp_depth_w).Normalized();
+	}
 	if (v0.tangent.has_value() && v1.tangent.has_value() && v2.tangent.has_value())
-		si.world_tangent = InterpolateAttribute<Vector3>({ *v0.tangent, *v1.tangent, *v2.tangent }, *hit_record.barycentric_coordinates, vertex_depths).Normalized();
-
+	{
+		si.world_tangent = InterpolateAttribute<Vector3>(
+			{ *v0.tangent, *v1.tangent, *v2.tangent },
+			*hit.barycentric_coordinates, vertex_depths, inv_interp_depth_w).Normalized();
+	}
 	if (v0.bitangent.has_value() && v1.bitangent.has_value() && v2.bitangent.has_value())
-		si.world_bitangent = InterpolateAttribute<Vector3>({ *v0.bitangent, *v1.bitangent, *v2.bitangent }, *hit_record.barycentric_coordinates, vertex_depths).Normalized();
+	{
+		si.world_bitangent = InterpolateAttribute<Vector3>(
+			{ *v0.bitangent, *v1.bitangent, *v2.bitangent },
+			*hit.barycentric_coordinates, vertex_depths, inv_interp_depth_w).Normalized();
+	}
 }
