@@ -199,19 +199,32 @@ namespace gfx
 		[[nodiscard]] SurfaceProperties GetSurfaceProperties(const ShadingInput& si,
 			const Factory<Texture>& textures) const override
 		{
-			//TODO
-			assert(false && "Not Implemented");
-			(void)si; (void)textures;
-			return {};
+			(void)si;
+			(void)textures;
+
+			SurfaceProperties sp{
+				.albedo = params_.color,
+				.shading_normal = si.world_normal,
+				.alpha_params = params_.alpha_params
+			};
+
+			if (params_.color_texture.has_value())
+			{
+				Texture* tex{ textures.Get(params_.color_texture.value()) };
+				const ColorRgba sample{ tex->Sample(si.texture_coordinates.value()) };
+				sp.albedo = tex->IsSrgb() ? sample.ToLinear() : sample;
+			}
+
+			if (si.color.has_value()) sp.albedo *= *si.color;
+
+			return sp;
 		}
 
-		[[nodiscard]] ColorRgba Shade(const ShadingInput& input,
-			const SurfaceProperties& surface) const override
+		[[nodiscard]] ColorRgba Shade(const ShadingInput& si,
+			const SurfaceProperties& sp) const override
 		{
-			//TODO
-			assert(false && "Not Implemented");
-			(void)input; (void)surface;
-			return {};
+			(void)si;
+			return sp.albedo;
 		}
 	};
 
@@ -233,6 +246,8 @@ namespace gfx
 
 			sp.albedo = params_.diffuse_color;
 			sp.shading_normal = si.world_normal;
+			if (si.color.has_value()) sp.albedo *= *si.color;
+
 			return sp;
 		}
 
@@ -291,6 +306,7 @@ namespace gfx
 
 			sp.f0 = ColorRgba::Lerp(f0_dielectric, sp.albedo, sp.metallic);
 			sp.roughness = std::max(sp.roughness, 0.05f);
+			if (si.color.has_value()) sp.albedo *= *si.color;
 
 			return sp;
 		}

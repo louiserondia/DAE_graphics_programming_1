@@ -227,8 +227,12 @@ ColorRgba gfx::SoftwareRasterizer::ShadeFragment(const ShadingInput& si, uint32_
 		if (!si.texture_coordinates.has_value()) return ColorRgba::White();
 		return { si.texture_coordinates->x, si.texture_coordinates->y, 0.f };
 	}
-	return si.color.value();
+	
+	const SceneObject &object{ scene->objects[object_id] };
+	Material* material{ scene->materials_factory.Get(object.material_index) };
+	SurfaceProperties sp{ material->GetSurfaceProperties(si, scene->textures_factory) };
 
+	return material->Shade(si, sp).ToSrgb();
 }
 
 template <typename T>
