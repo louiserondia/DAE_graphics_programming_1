@@ -296,6 +296,12 @@ namespace gfx
 				const ColorRgba sample{ albedo_tex->Sample(si.texture_coordinates.value()) };
 				sp.albedo = albedo_tex->IsSrgb() ? sample.ToLinear() : sample;
 			}
+			if (params_.occlusion_texture.has_value())
+			{
+				Texture* occlusion_tex{ textures.Get(params_.occlusion_texture.value()) };
+				const ColorRgba sample{ occlusion_tex->Sample(si.texture_coordinates.value()) };
+				sp.occlusion = sample.r;
+			}
 			if (params_.metallic_roughness_texture.has_value())
 			{
 				Texture* rm_tex{ textures.Get(params_.metallic_roughness_texture.value()) };

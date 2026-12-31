@@ -191,10 +191,12 @@ ColorRgba gfx::SoftwareRasterizer::ShadeFragment(ShadingInput& si, uint32_t obje
 
 		ColorRgba radiance{ CalculateRadiance(light, si.world_position) };
 		auto brdf = material->Shade(si, sp);
-		color += radiance * cos_theta * brdf;
+		color += radiance * cos_theta * brdf * sp.occlusion;
 	}
+	color = color.Tonemap(context_->debug_params.tone_map_operator);
+	color = color.ToSrgb();
 
-	return color.ToSrgb();
+	return color;
 }
 
 
