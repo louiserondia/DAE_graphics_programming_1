@@ -30,9 +30,9 @@ namespace gfx
 		//--- Public Functions ---
 		void Render() override;
 		void RasterizeTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
-			uint32_t object_id, const Scene* scene, CullMode cull_mode);
+			uint32_t object_id, const Scene* scene, CullMode cull_mode, bool is_opaque_pass = true);
 
-		ColorRgba ShadeFragment(ShadingInput& si, uint32_t object_id, const Scene* scene);
+		std::optional<ColorRgba> ShadeFragment(ShadingInput& si, uint32_t object_id, const Scene* scene);
 
 		ColorRgba CalculateRadiance(const Light* light, const Vector3& world_position) const;
 

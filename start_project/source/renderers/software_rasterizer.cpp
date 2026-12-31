@@ -6,6 +6,7 @@
 #include <software_rasterizer.h>
 #include <scenes.h>
 #include <type_traits>
+#include <numeric>
 using namespace gfx;
 
 // =============================================================================
@@ -31,8 +32,6 @@ void SoftwareRasterizer::Render()
 		SDL_MapRGB(surface_info.pixel_format_details, nullptr, uint32_t(.19f * 256), uint32_t(.21f * 256), uint32_t(.26f * 256))
 	);
 
-	//depth_buffer_.reserve
-	//std::ranges::fill(depth_buffer_, kClearDepth);
 	depth_buffer_.assign(surface_info.width * surface_info.height, kClearDepth);
 
 	Scene* scene{ context_->scene_manager->GetActiveScene() };
@@ -40,17 +39,41 @@ void SoftwareRasterizer::Render()
 
 	const float aspect_ratio{ surface_info.width / float(surface_info.height) };
 	const float tan_half_fov{ tanf(scene->camera.GetFovAngle() / 360.f * std::numbers::pi_v<float>) }; // /360 bc halved
-	const Matrix view_matrix{ scene->camera.GetView() }; 
+	const Matrix view_matrix{ scene->camera.GetView() };
 	const Matrix projection_matrix{ scene->camera.GetProjection(tan_half_fov, aspect_ratio) };
-	inv_view = view_matrix.GetInverse(); 
+	inv_view = view_matrix.GetInverse();
 	inv_proj = projection_matrix.GetInverse();
 	cam_pos = scene->camera.GetPosition();
 
 	const Factory<Primitive>& factory{ scene->primitives_factory };
 
-	for (const SceneObject& object : scene->objects)
+	std::vector<size_t> sorted_indices(scene->objects.size());
+	std::iota(sorted_indices.begin(), sorted_indices.end(), 0);
+
+	auto split = std::partition(sorted_indices.begin(), sorted_indices.end(), [scene](size_t idx) {
+		const SceneObject& obj{ scene->objects[idx] };
+		Material* material{ scene->materials_factory.Get(obj.material_index) };
+
+		return material->GetAlphaMode() == AlphaMode::kOpaque;
+		});
+
+	std::sort(split, sorted_indices.end(), [this, scene](size_t a, size_t b) {
+		const SceneObject& obj_a{ scene->objects[a] };
+		const SceneObject& obj_b{ scene->objects[b] };
+		if (obj_a.instance_transformation.has_value() && obj_b.instance_transformation.has_value())
+		{
+			Vector3 trans_a{ obj_a.instance_transformation.value().GetTranslation() };
+			Vector3 trans_b{ obj_b.instance_transformation.value().GetTranslation() };
+			return (trans_a - cam_pos).SqrMagnitude() > (trans_b - cam_pos).SqrMagnitude();
+		}
+		return true;
+		});
+
+	for (auto it{ sorted_indices.begin() }; it != sorted_indices.end(); it++)
 	{
+		const SceneObject& object{ scene->objects[*it] };
 		if (factory.Get(object.primitive_index)->type != PrimitiveType::kTriangleMesh) continue;
+
 
 		std::unique_ptr<TriangleMesh> mesh{ factory.GetAs<TriangleMesh>(object.primitive_index)->CloneAs<TriangleMesh>() };
 		const Matrix world_matrix{ object.instance_transformation.value_or(Matrix::CreateIdentity()) };
@@ -75,7 +98,8 @@ void SoftwareRasterizer::Render()
 			NdcToScreen(vertex1.position, surface_info.width, surface_info.height);
 			NdcToScreen(vertex2.position, surface_info.width, surface_info.height);
 
-			RasterizeTriangle(vertex0, vertex1, vertex2, object.primitive_index, scene, mesh->cull_mode);
+			bool is_opaque{ it < split };
+			RasterizeTriangle(vertex0, vertex1, vertex2, object.primitive_index, scene, mesh->cull_mode, is_opaque);
 		}
 	}
 
@@ -95,8 +119,9 @@ void SoftwareRasterizer::Render()
 }
 
 void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
-	[[maybe_unused]] uint32_t object_id, [[maybe_unused]] const Scene* scene, CullMode cull_mode)
+	[[maybe_unused]] uint32_t object_id, [[maybe_unused]] const Scene* scene, CullMode cull_mode, bool is_opaque_pass)
 {
+	(void)is_opaque_pass;
 	SurfaceInfo& surface_info = context_->surface_info;
 	const uint32_t width{ surface_info.width };
 	const uint32_t height{ surface_info.height };
@@ -132,7 +157,6 @@ void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, c
 				std::array zs{ v0.position.z, v1.position.z, v2.position.z };
 				float z{ InterpolateAttribute(zs, *hit.barycentric_coordinates, std::nullopt) };
 				if (z <= depth_buffer_[pixel_idx]) continue;
-				else depth_buffer_[pixel_idx] = z;
 
 				std::array<float, 3> vertex_depths{ v0.position.w, v1.position.w, v2.position.w };
 				float interp_depth_w{ InterpolateAttribute<float>(
@@ -145,18 +169,31 @@ void SoftwareRasterizer::RasterizeTriangle(const Vertex& v0, const Vertex& v1, c
 				si.world_position = world_pos;
 				si.view_direction = (cam_pos - world_pos).Normalized();
 
-				ColorRgba color{ ShadeFragment(si, object_id, scene) };
+				std::optional<ColorRgba> color{ ShadeFragment(si, object_id, scene) };
 
-				WritePixel(surface_info, pixel_idx, color);
+				if (color == std::nullopt) continue;
+
+				// transparent pass, we blend the stored current pixel to the fragment with the alpha
+				if (!is_opaque_pass && color.value().a < 1.f) 
+				{
+					uint8_t r, g, b;
+					SDL_GetRGB(surface_info.pixel_buffer[pixel_idx], context_->surface_info.pixel_format_details, nullptr, &r, &g, &b);
+					ColorRgba dst{ float(r) / 255, float(g) / 255 , float(b) / 255 };
+					dst = dst.ToLinear();
+					ColorRgba src{ color.value().ToLinear() };
+					color = src * color.value().a + dst * (1 - color.value().a);
+					color = color.value().ToSrgb();
+				}
+
+				depth_buffer_[pixel_idx] = z;
+				WritePixel(surface_info, pixel_idx, color.value());
 			}
 		}
 	}
 }
 
-ColorRgba gfx::SoftwareRasterizer::ShadeFragment(ShadingInput& si, uint32_t object_id, const Scene* scene)
+std::optional<ColorRgba> SoftwareRasterizer::ShadeFragment(ShadingInput& si, uint32_t object_id, const Scene* scene)
 {
-	(void)object_id;
-	(void)scene;
 
 	if (context_->debug_params.visualization_mode == VisualizationMode::kNormals)
 	{
@@ -165,12 +202,15 @@ ColorRgba gfx::SoftwareRasterizer::ShadeFragment(ShadingInput& si, uint32_t obje
 	if (context_->debug_params.visualization_mode == VisualizationMode::kUV)
 	{
 		if (!si.texture_coordinates.has_value()) return ColorRgba::White();
-		return { si.texture_coordinates->x, si.texture_coordinates->y, 0.f };
+		return ColorRgba{ si.texture_coordinates->x, si.texture_coordinates->y, 0.f };
 	}
 
 	const SceneObject& object{ scene->objects[object_id] };
 	Material* material{ scene->materials_factory.Get(object.material_index) };
 	SurfaceProperties sp{ material->GetSurfaceProperties(si, scene->textures_factory) };
+
+	if (sp.alpha_params.mode == AlphaMode::kMask && sp.albedo.a < sp.alpha_params.cutoff)
+		return std::nullopt;
 
 	if (dynamic_cast<UnlitMaterial*>(material))
 		return material->Shade(si, sp).ToSrgb();
@@ -195,7 +235,8 @@ ColorRgba gfx::SoftwareRasterizer::ShadeFragment(ShadingInput& si, uint32_t obje
 	}
 	color = color.Tonemap(context_->debug_params.tone_map_operator);
 	color = color.ToSrgb();
-
+	if (material->GetAlphaMode() == AlphaMode::kBlend)
+		color.a = sp.albedo.a;
 	return color;
 }
 

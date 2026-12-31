@@ -263,6 +263,7 @@ int main(int, char**)
 		context.scene_manager->CreateScene<ColorTriangleScene>();
 		context.scene_manager->CreateScene<QuadScene>();
 		context.scene_manager->CreateScene<DamagedHelmetScene>();
+		context.scene_manager->CreateScene<AlphaBlendModeTestScene>();
 	#elif defined(HARDWARE_RASTERIZER)
 	#endif
 
